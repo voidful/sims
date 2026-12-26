@@ -107,9 +107,14 @@ def enough(a):
         row = parse(line, at)
         if not isinstance(row, dict) or "person" not in row or not isinstance(row.get("found"), list):
             die(f"{at} 要寫成 {{\"person\": \"U1\", \"found\": [\"問題名稱\"]}}，沒找到就寫 []")
+        if not isinstance(row["person"], str) or not row["person"].strip():
+            die(f"{at} 的 person 要填非空白字串")
+        row["person"] = row["person"].strip()
+        if any(not isinstance(item, str) or not item.strip() for item in row["found"]):
+            die(f"{at} 的 found 請填問題名稱，沒找到就寫 []")
         if row["person"] in people:
             die(f"{at}：{row['person']} 重複了")
-        found = {str(x).strip() for x in row["found"]}
+        found = {x.strip() for x in row["found"]}
         fresh.append(len(found - seen))
         seen |= found
         people.append(row["person"])

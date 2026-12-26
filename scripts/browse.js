@@ -41,10 +41,19 @@ const PUNCTUATION = { ';': 186, '=': 187, ',': 188, '-': 189, '.': 190, '/': 191
 const MODIFIERS = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Shift: 8 };
 const ARGS = { tap: 2, tapon: 1, taptwice: 3, type: 1, key: 1, scroll: 1, back: 0, reload: 0, wait: 1, look: 0, offline: 1, paste: 1, accept: 0, dismiss: 0, closetab: 0, ime: 2, pick: 1 };
 const FLAGS = { device: 1, size: 1, touch: 0, only: 1, zoom: 1, dark: 0, cvd: 1, jitter: 1, net: 1, patience: 1, tz: 1, lang: 1, shots: 1, 'allow-submit': 1, hide: 1, show: 0, 'login-from': 1 };
-const HOME = path.join(os.tmpdir(), 'sims-browse');
+const HOME = path.resolve(os.tmpdir(), 'sims-browse');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const die = msg => { console.error('錯誤：' + msg); process.exit(1); };
-const door = id => process.platform === 'win32' ? `\\\\.\\pipe\\sims-browse-${id}` : path.join(HOME, id + '.sock');
+const door = id => process.platform === 'win32' ? `\\\\.\\pipe\\sims-browse-${id}` : id + '.sock';
+// Unix socket paths can be truncated before the id in deep temporary folders.
+// Resolve user paths first, then use only the short socket name in this CLI process.
+function socketDirectory() {
+  if (process.platform !== 'win32') {
+    try { process.chdir(HOME); }
+    catch { die('找不到瀏覽器工作目錄，請先用 open 開啟'); }
+  }
+}
+const validId = id => /^[\w-]{1,24}$/.test(id || '');
 const isLocal = url => {
   try {
     const u = new URL(url), h = u.hostname;
@@ -300,7 +309,7 @@ async function serve(o) {
   }
 
   fs.mkdirSync(o.shots, { recursive: true });
-  let closing = false;
+  let closing = false, listening = false;
   const quit = async crashed => {
     if (closing) return;
     closing = true;
@@ -308,7 +317,7 @@ async function serve(o) {
     quiet('Browser.close');
     if (await Promise.race([gone.then(() => 1), sleep(5000)]) !== 1) { chrome.kill('SIGKILL'); await gone; }
     for (let i = 0; i < 5; i++) try { fs.rmSync(profile, { recursive: true, force: true }); break; } catch { await sleep(300); } // 只清自己用 mkdtemp 建的那一個
-    if (process.platform !== 'win32') fs.rmSync(door(o.id), { force: true });
+    if (listening && process.platform !== 'win32') fs.rmSync(door(o.id), { force: true });
     if (crashed !== true) fs.rmSync(path.join(HOME, o.id + '.log'), { force: true });
     process.exit(0);
   };
@@ -351,7 +360,10 @@ async function serve(o) {
         try { c.end(JSON.stringify({ text: first + await perform(argv) })); first = ''; } catch (e) { c.end(JSON.stringify({ error: e.message })); }
       });
     });
-  }).listen(door(o.id));
+  }).on('error', error => {
+    console.error('瀏覽器無法啟動，通訊失敗', error.message);
+    quit(true);
+  }).listen(door(o.id), () => { listening = true; });
 }
 
 /* ---- 指令端 ---- */
@@ -363,15 +375,23 @@ const ask = (id, argv) => new Promise((ok, no) => {
 
 async function main() {
   const [cmd, ...argv] = process.argv.slice(2);
-  if (cmd === '__serve') return serve(JSON.parse(argv[0]));
+  if (cmd === '__serve') {
+    const o = JSON.parse(argv[0]);
+    if (!validId(o.id)) die('使用者代號不正確');
+    socketDirectory();
+    return serve(o);
+  }
   if (!cmd || cmd === '-h' || cmd === '--help') return console.log(fs.readFileSync(__filename, 'utf8').split('/*')[1].split('*/')[0].trim());
   const id = cmd === 'open' || cmd === 'close' ? argv.shift() : cmd;
-  if (!/^[\w-]{1,24}$/.test(id || '')) die('使用者代號只能用英文、數字、- 和 _，例如 U1');
+  if (!validId(id)) die('使用者代號只能用英文、數字、- 和 _，例如 U1');
   let args = cmd === 'close' ? ['close'] : argv;
   if (cmd === 'open') {
     const o = parseOpen(id, argv);
-    findChrome();
-    fs.mkdirSync(HOME, { recursive: true });
+    if (o['login-from'] && !validId(o['login-from'])) die('--login-from 要填使用者代號');
+    process.env.CHROME = path.resolve(findChrome());
+    if (process.platform !== 'win32') process.env.TMPDIR = path.resolve(os.tmpdir());
+    fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
+    socketDirectory();
     if (o['login-from'] && !await ask(o['login-from'], ['look']).catch(() => null)) die(`${o['login-from']} 沒有開著，沒辦法沿用它的登入`);
     if (await ask(id, ['look']).then(() => true, () => false)) die(`${id} 已經開著。先 close ${id}，或換一個代號`);
     if (process.platform !== 'win32') fs.rmSync(door(id), { force: true }); // 上次沒關好留下的
@@ -379,11 +399,12 @@ async function main() {
     spawn(process.execPath, [__filename, '__serve', JSON.stringify({ ...o, patience: o.patience === Infinity ? 1e9 : o.patience })], { detached: true, stdio: ['ignore', fs.openSync(log, 'w'), fs.openSync(log, 'a')] }).unref();
     args = ['look'];
     let r;
-    const crashed = () => fs.readFileSync(log, 'utf8').includes('瀏覽器自己關掉了');
+    const crashed = () => /瀏覽器自己關掉了|瀏覽器無法啟動/.test(fs.readFileSync(log, 'utf8'));
     for (let i = 0; i < 120 && !r && !crashed(); i++) { await sleep(250); r = await ask(id, args).catch(() => null); }
     if (!r) die('瀏覽器沒有啟動，紀錄在 ' + log);
     return r.error ? die(r.error) : console.log(r.text);
   }
+  socketDirectory();
   if (!args.length) args = ['look'];
   const r = await ask(id, args).catch(() => die(`${id} 沒有開著。先用：node browse.js open ${id} 網址`));
   for (let i = 0; cmd === 'close' && i < 40 && await ask(id, ['look']).then(() => true, () => false); i++) await sleep(200);

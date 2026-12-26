@@ -12,6 +12,17 @@
 
 適用網頁、iOS、macOS、命令列工具、遊戲、AI 產品和文件。
 
+## 先用 Python 試一次
+
+在儲存庫根目錄跑[姓氏登記練習](examples/cli/README.md)。四種姓氏各走兩條輸入路徑，能從報告的問題編號一路對到角色、原始輸入與輸出。只要 Python 3.9 以上，不需安裝套件。
+
+```sh
+python3 examples/cli/run.py --out sims/cli-first
+python3 examples/cli/run.py --verify sims/cli-first
+```
+
+示範工具故意只留第一個字，預期八次有兩次完成。這是固定腳本練習。要看獨立代理的操作和證據，請參考[露營範例的追查說明](examples/report/README.md)。
+
 ## 安裝
 
 需要 [Claude Code](https://code.claude.com/docs)。不熟終端機的話，把這句話貼給 Claude Code：

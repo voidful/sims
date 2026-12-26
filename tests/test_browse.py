@@ -206,6 +206,36 @@ class Browse(unittest.TestCase):
         time.sleep(1)
         self.assertEqual(list(home.glob("profile-*")), [])
 
+    @unittest.skipIf(os.name == "nt", "Windows uses named pipes")
+    def test_long_temp_paths_keep_two_users_separate(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            folder = root / ("長" * 40)
+            folder.mkdir()
+            first, second = self.id + "a", self.id + "b"
+
+            def run(*args):
+                return subprocess.run(["node", ROOT / "scripts/browse.js", *args], cwd=root,
+                                      capture_output=True, text=True, timeout=45,
+                                      env={**os.environ, "TMPDIR": str(folder)})
+
+            try:
+                for user, title in [(first, "ALPHA"), (second, "BETA")]:
+                    result = run("open", user, "data:text/html,<h1>" + title + "</h1>",
+                                 "--only", "reader", "--shots", user)
+                    if "找不到 Chrome" in result.stderr:
+                        self.skipTest("沒有 Chrome")
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(title, result.stdout)
+                    self.assertTrue((root / user / "actions.log").exists())
+                self.assertIn("ALPHA", run(first, "look").stdout)
+                self.assertIn("已關閉", run("close", first).stdout)
+                self.assertIn("BETA", run(second, "look").stdout)
+            finally:
+                for user in (first, second):
+                    run("close", user)
+            self.assertEqual(list((folder / "sims-browse").glob("*.sock")), [])
+
     def test_wrong_options_are_explained(self):
         for args, expect in [(["x", "--device", "watch"], "phone-small"), (["x", "--fast"], "--fast"), (["x", "--allow-submit", "https://a.b/c"], "只寫網域"), ([], "網址")]:
             self.assertRegex(cli("open", self.id, *args).stderr, re.escape(expect))

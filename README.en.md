@@ -24,6 +24,17 @@ Reports are written in whatever language you use. This one was run in Chinese ([
 
 Works on web, iOS, macOS, command-line tools, games, AI products and docs.
 
+## Try an offline example
+
+From the repository root, use Python 3.9+ and a new output directory. No extra packages are required.
+
+```sh
+python3 examples/cli/run.py --out sims/cli-first
+python3 examples/cli/run.py --verify sims/cli-first
+```
+
+The [surname example](examples/cli/README.md#english-quick-reference) deliberately truncates names. Only two of eight scripted cases should pass. Follow a person ID from the report to the captured input, output and finding, then verify the run without overwriting it. For a separate example of agent observations, see the [camping report notes](examples/report/README.md).
+
 ## Install
 
 You need [Claude Code](https://code.claude.com/docs).

@@ -1,0 +1,12 @@
+{
+  "product": "surname",
+  "seed": 20261226,
+  "axes": {
+    "surname": {"林": 1, "歐陽": 1, "García": 1, "De la Cruz": 1},
+    "entry": {"argument": 1, "stdin": 1}
+  },
+  "goals": [
+    {"id": "keep", "say": "用平常的輸入方式登記我的姓氏", "done_when": "輸出保留完整姓氏", "budget": 1}
+  ],
+  "needs": {"保留完整姓氏": 1, "程式正常結束": 1}
+}

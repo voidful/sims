@@ -85,7 +85,10 @@ def read_rows(path, people, known_needs, flag_cost):
         for k in ("product", "person", "done", "evidence"):
             if k not in row:
                 die(f"{at} 少了 {k}")
-        row["product"] = str(row["product"]).strip()
+        for key in ("product", "person", "evidence"):
+            if not isinstance(row[key], str) or not row[key].strip():
+                die(f"{at} 的 {key} 要填非空白字串")
+        row["product"] = row["product"].strip()
         at += f"（{row['product']}，{row['person']}）"
         if row["person"] not in people:
             die(f"{at}：名單裡沒有 {row['person']}")
@@ -94,9 +97,12 @@ def read_rows(path, people, known_needs, flag_cost):
         if row["evidence"] not in EVIDENCE:
             die(f"{at}：evidence 要是 {'／'.join(EVIDENCE)}")
         row["steps"] = row.get("steps")
-        if row["steps"] is not None:
-            number(row["steps"], f"{at}：steps")
-        row["needs"], row["flags"] = row.get("needs") or {}, row.get("flags") or []
+        if row["steps"] is not None and (type(row["steps"]) is not int or row["steps"] < 0):
+            die(f"{at} 的 steps 要是非負整數，沒辦法計算時填 null")
+        if "note" in row and not isinstance(row["note"], str):
+            die(f"{at} 的 note 要填文字")
+        row.setdefault("needs", {})
+        row.setdefault("flags", [])
         if not isinstance(row["needs"], dict):
             die(f"{at}：needs 要寫成 {{需求: 0 到 1}}")
         for k, v in row["needs"].items():
@@ -106,6 +112,8 @@ def read_rows(path, people, known_needs, flag_cost):
         if not isinstance(row["flags"], list):
             die(f"{at}：flags 要寫成 [ ]，例如 [\"slow\"]")
         for f in row["flags"]:
+            if not isinstance(f, str):
+                die(f"{at} 的 flags 要是字串陣列")
             if f not in flag_cost:
                 die(f"{at}：沒有「{f}」這種阻礙，可用的是：{'、'.join(flag_cost)}")
         yield at, row

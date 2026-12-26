@@ -6,6 +6,8 @@
 
 ## 單獨使用腳本
 
+想走完一次可核對的流程，先跑[離線 CLI 練習](../examples/cli/README.md)。`python3 examples/cli/run.py --out sims/cli-first` 會從設定產生名單，鎖定後執行，並在新資料夾寫入三份 JSONL 和報告。接著用 `python3 examples/cli/run.py --verify sims/cli-first` 核對。以下是各腳本的獨立用法。
+
 `browse.js` 要 Node 18 以上和 Chrome，其他要 Python 3，都不用裝套件。
 
 ```bash
@@ -90,13 +92,13 @@ python3 -m unittest discover -s tests                                           
 | `done` | 是 | `true` 或 `false`。照完成條件判斷，不是他自己覺得 |
 | `evidence` | 是 | `operated` 獨立的代理真的操作過；`scripted` 固定腳本跑的；`public` 只看公開資料；`estimated` 自己推估。不確定就選比較弱的 |
 | `needs` | 建議 | 這個人在意的每一項：做到 1、做到一半 0.5、沒做到 0。沒寫的算沒做到 |
-| `steps` | 否 | 走了幾步。沒辦法數就填 `null`，不扣分 |
+| `steps` | 否 | 走了幾步，填非負整數。沒辦法數就填 `null`，不扣分 |
 | `flags` | 否 | 遇到的阻礙，只能用 `rubric.json` 的 `flag_cost` 裡有的名字 |
 | `note` | 否 | 沒做完時寫卡在哪裡，會出現在報告 |
 
 ## 找到的問題 `findings.jsonl`
 
-一行一位，照上場順序。同一個問題一定要用同一個名字，不然會一直算成新的；沒找到就寫 `[]`。差很多的使用者各用一個檔。
+一行一位，照上場順序。同一個問題一定要用同一個名字，不然會一直算成新的；沒找到就寫 `[]`。人物編號和問題名稱都要填非空白字串。差很多的使用者各用一個檔。
 
 ```json
 {"person": "U1", "found": ["送出鍵被蓋住", "手機提示是美國格式"]}

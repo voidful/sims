@@ -260,7 +260,11 @@ class Score(unittest.TestCase):
         for change, expect in [({"needs": {"不會閃退": 1}}, "不會閃退"), ({"needs": {"不閃退": 80}}, "不閃退"), ({"needs": [1]}, "needs"),
                                ({"flags": ["dead-end"]}, "dead-end"), ({"flags": "error"}, "flags"), ({"done": "false"}, "done"),
                                ({"steps": "7"}, "steps"), ({"steps": -9}, "steps"), ({"evidence": "好像有"}, "evidence"),
-                               ({"person": "U999"}, "沒有 U999")]:
+                               ({"person": "U999"}, "沒有 U999"), ({"person": []}, "person"),
+                               ({"product": "  "}, "product"), ({"product": None}, "product"),
+                               ({"steps": 1.5}, "steps"), ({"steps": True}, "steps"), ({"note": {}}, "note"),
+                               ({"evidence": {}}, "evidence"), ({"flags": [{}]}, "flags"),
+                               ({"needs": []}, "needs"), ({"flags": ""}, "flags")]:
             self.refused([good, {**good, "person": "U002", **change}], expect)
             self.refused([good, {**good, "person": "U002", **change}], "第 2 行")
         self.refused([good, good], "重複")
@@ -305,6 +309,14 @@ class HowMany(unittest.TestCase):
         self.assertLess(need(.5, .1), need(.5, .1, 3))
         self.assertLess(need(.5, .1), need(.4, .1))
         self.assertIsNone(need(.12, .1))
+
+    def test_empty_names_do_not_count_as_new_findings(self):
+        for item in ["  ", None, {}, 7]:
+            result = self.enough(["S-01"], [item])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("第 2 行", result.stderr)
+            self.assertIn("found", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
 
     def enough(self, *found):
         path = pathlib.Path(tempfile.mkdtemp()) / "f.jsonl"
