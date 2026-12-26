@@ -3,19 +3,79 @@
 
   python3 make_panel.py panel.config.json -o panel.json            # 抽人
   python3 make_panel.py panel.config.json -o fresh.json --seed 2   # 換一批沒看過的人
-  python3 make_panel.py panel.config.json -o lap1.json --lap 1     # 同一批人，換設備、深淺對調
+  python3 make_panel.py panel.config.json -o lap1.json --lap 1     # 同一批人換設備；第 2 輪再加上深淺對調
   python3 make_panel.py panel.config.json -o panel.json --deep 8   # 另外標出 8 位差異最大的人做深訪
 
-設定檔格式見 assets/panel.example.json。只用標準函式庫。
+範例在 assets/panel.example.json，每個欄位的意思在 references/files.md。只用標準函式庫。
 """
 import argparse, itertools, json, random, sys
+
+sys.dont_write_bytecode = True
+from common import die, load, number, save
+
+RESERVED = {"id", "goal", "needs", "device_from"}
+
+
+def check(cfg, path):
+    """名字打錯的規則不會生效，也不會有人發現，所以開始前全部核對。"""
+    axes, goals = cfg.get("axes"), cfg.get("goals")
+    if not isinstance(axes, dict) or not axes:
+        die(f"{path} 的 axes 至少要有一個軸，例如 {{\"device\": {{\"iPhone\": 3, \"桌機\": 1}}}}")
+    if not isinstance(goals, list) or not goals:
+        die(f"{path} 的 goals 至少要有一件使用者要做的事")
+    for axis, options in axes.items():
+        if axis in RESERVED:
+            die(f"軸不能叫 {axis}，這個名字腳本自己要用")
+        if not isinstance(options, dict) or not options:
+            die(f"軸 {axis} 要寫成 {{選項: 權重}}")
+        for name, w in options.items():
+            number(w, f"軸 {axis} 的「{name}」權重")
+        if not any(options.values()):
+            die(f"軸 {axis} 的權重全部是 0，沒有人可以抽")
+    ids = []
+    for g in goals:
+        if not isinstance(g, dict) or not g.get("id") or not g.get("say"):
+            die(f"每個 goal 都要有 id 和 say：{json.dumps(g, ensure_ascii=False)}")
+        if g["id"] in ids:
+            die(f"goal 的 id 重複：{g['id']}")
+        ids.append(g["id"])
+        number(g.get("weight", 1), f"goal {g['id']} 的 weight")
+        if g.get("budget") is not None:
+            number(g["budget"], f"goal {g['id']} 的 budget", 1)
+    if not any(g.get("weight", 1) for g in goals):
+        die("goals 的 weight 全部是 0")
+    rules = [("exclude", x) for x in cfg.get("exclude", [])] + [(f"goal {g['id']} 的 only_if", g["only_if"]) for g in goals if g.get("only_if")]
+    for where, rule in rules:
+        for axis, values in rule.items():
+            known = ids if axis == "goal" and where == "exclude" else axes.get(axis)
+            if known is None:
+                die(f"{where} 用了不存在的軸「{axis}」，現有的是：{'、'.join(axes)}")
+            for v in values if isinstance(values, list) else [values]:
+                if v not in known:
+                    die(f"{where} 的 {axis} 沒有「{v}」這個選項，現有的是：{'、'.join(known)}")
+    for name, group in (cfg.get("device_groups") or {}).items():
+        for d in group:
+            if d not in axes.get("device", {}):
+                die(f"device_groups 的 {name} 裡，「{d}」不在 device 軸")
+    for name, w in cfg.get("needs", {}).items():
+        if not number(w, f"需求「{name}」的權重"):
+            die(f"需求「{name}」的權重是 0，永遠抽不到；不需要就刪掉")
+
+
+def build_rules(cfg):
+    rules = list(cfg.get("exclude", []))
+    for g in cfg["goals"]:
+        for axis, allowed in g.get("only_if", {}).items():
+            allowed = allowed if isinstance(allowed, list) else [allowed]
+            bad = [v for v in cfg["axes"][axis] if v not in allowed]
+            if bad:
+                rules.append({"goal": [g["id"]], axis: bad})
+    return rules
 
 
 def quota(weights, n, rng):
     """依權重分配名額，每個選項至少一人（名額夠的話），再洗牌。"""
     names = [k for k, w in weights.items() if w > 0]
-    if not names:
-        sys.exit("有一個軸沒有任何權重大於 0 的選項")
     total = sum(weights[k] for k in names)
     floor = 1 if n >= len(names) else 0
     left = n - floor * len(names)
@@ -43,12 +103,7 @@ def build(cfg, n, seed):
     axes = {k: v for k, v in cfg["axes"].items()}
     goals = {g["id"]: g for g in cfg["goals"]}
     columns = dict(axes, goal={g: goals[g].get("weight", 1) for g in goals})
-    rules = list(cfg.get("exclude", []))
-    for g in goals.values():
-        for axis, allowed in g.get("only_if", {}).items():
-            bad = [v for v in axes[axis] if v not in allowed]
-            if bad:
-                rules.append({"goal": [g["id"]], axis: bad})
+    rules = build_rules(cfg)
 
     people = [{} for _ in range(n)]
     done = []
@@ -111,16 +166,22 @@ def lap(people, cfg, turn):
     where = {d: g for g in groups.values() for d in g}
     looks = list(cfg["axes"].get("appearance", {}))
     pinned = {g["id"] for g in cfg["goals"] if g.get("keep_device")}
+    rules = build_rules(cfg)
     moved = 0
     for p in people:
         g = where.get(p.get("device"), [])
         if len(g) > 1 and p["goal"] not in pinned:
-            p["device_from"] = p["device"]
-            step = turn % len(g) or 1
-            p["device"] = g[(g.index(p["device"]) + step) % len(g)]
-            moved += 1
+            at = g.index(p["device"])
+            for i in range(len(g) - 1):  # 換到第一台不違反規則的設備，都不行就留在原本那台
+                new = g[(at + 1 + (turn - 1 + i) % (len(g) - 1)) % len(g)]
+                if cfg["axes"]["device"][new] > 0 and not clashes({**p, "device": new}, rules):
+                    p["device_from"], p["device"] = p["device"], new
+                    moved += 1
+                    break
         if turn % 2 == 0 and len(looks) == 2:
-            p["appearance"] = looks[1 - looks.index(p["appearance"])]
+            other = looks[1 - looks.index(p["appearance"])]
+            if not clashes({**p, "appearance": other}, rules):
+                p["appearance"] = other
     return moved
 
 
@@ -141,28 +202,33 @@ def pick_deep(people, axes, n):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("config")
-    ap.add_argument("-o", "--out", default="panel.json")
-    ap.add_argument("--size", type=int)
-    ap.add_argument("--seed", type=int)
-    ap.add_argument("--lap", type=int, default=0)
-    ap.add_argument("--deep", type=int, default=0)
+    ap.add_argument("config", help="設定檔 / panel config (JSON)")
+    ap.add_argument("-o", "--out", default="panel.json", help="輸出檔，預設 panel.json / output file")
+    ap.add_argument("--size", type=int, help="人數，蓋過設定檔的 size / number of people")
+    ap.add_argument("--seed", type=int, help="換號碼就換一批人 / change it to draw different people")
+    ap.add_argument("--lap", type=int, default=0, help="第幾輪重測：同一批人換設備 / retest lap: same people, other devices")
+    ap.add_argument("--deep", type=int, default=0, help="標出幾位差異最大的人做深訪 / how many most-different people to interview in depth")
+    ap.add_argument("--force", action="store_true", help="允許覆蓋已存在的輸出檔 / overwrite the output file")
     a = ap.parse_args()
-    cfg = json.load(open(a.config, encoding="utf-8"))
-    n = a.size or cfg.get("size", 200)
+    cfg = load(a.config)
+    check(cfg, a.config)
+    n = a.size if a.size is not None else cfg.get("size", 200)
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        die(f"人數要是 1 以上的整數，現在是 {n}")
     seed = a.seed if a.seed is not None else cfg.get("seed", 1)
     people, axes, adjusted, left = build(cfg, n, seed)
     moved = lap(people, cfg, a.lap) if a.lap else 0
     deep = pick_deep(people, axes, a.deep)
-    json.dump({"product": cfg.get("product", ""), "seed": seed, "lap": a.lap, "goals": cfg["goals"],
-               "deep": deep, "people": people}, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    save(a.out, json.dumps({"product": cfg.get("product", ""), "seed": seed, "lap": a.lap, "goals": cfg["goals"],
+                            "deep": deep, "people": people}, ensure_ascii=False, indent=1), [a.config], a.force)
 
     cols = axes + ["goal"]
     names = {**{x: cfg["axes"][x] for x in axes}, "goal": {g["id"]: 1 for g in cfg["goals"]}}
     possible = sum(len(names[x]) * len(names[y]) for x, y in itertools.combinations(cols, 2))
     seen = len(pairs_seen(people, cols))
     print(f"{n} 人，seed {seed}" + (f"，第 {a.lap} 輪換了 {moved} 人的設備" if a.lap else "") + f" → {a.out}")
-    print(f"兩兩組合涵蓋 {seen}/{possible}（{seen / possible:.0%}）；其餘是人數不夠或被排除的組合")
+    if possible:
+        print(f"任兩個條件的搭配（例如 iPhone SE × 很暗）出現了 {seen}/{possible} 種（{seen / possible:.0%}）；其餘是人數不夠或被排除的")
     for c in cols:
         count = {v: sum(p[c] == v for p in people) for v in names[c]}
         print(f"  {c}: " + "、".join(f"{v} {k}" for v, k in count.items()))

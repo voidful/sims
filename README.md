@@ -1,56 +1,105 @@
 # Sims
 
-讓 Claude 找一群彼此差很多的模擬使用者，真的去操作你的產品，也用同一件事對照競品，最後交給你一份有截圖、能重現的問題清單。你要的話，它會接著修，再換一批人重測。
+[English](README.en.md)
+
+請 Claude 找一群差很多的模擬使用者，真的去用你的產品，然後告訴你哪裡做不到、看不懂、會壞掉。
+
+| 送出鍵被 Cookie 橫條蓋住 | 深色模式看不到自己打的字 | 姓「歐陽」只剩「歐」 |
+| --- | --- | --- |
+| ![訂位表單最下方，送出鍵只露出一條邊](docs/submit-hidden.png) | ![深色輸入框裡的字和底色幾乎一樣](docs/dark-input.png) | ![姓氏欄只留下一個字](docs/surname-cut.png) |
+
+這三個問題都在一次真實快檢的報告裡：[看完整報告](examples/report/report-2026-12-26.md)。受測的是一個故意埋了 22 個瑕疵的[示範網站](examples/camping-site/)，5 位模擬使用者沒有一位把事情辦完。
 
 適用網頁、iOS、macOS、命令列工具、遊戲、AI 產品和文件。
 
 ## 安裝
 
+需要 [Claude Code](https://code.claude.com/docs)。不熟終端機的話，把這句話貼給 Claude Code：
+
+> 幫我把 https://github.com/voidful/sims 裝到 ~/.claude/skills/sims，再檢查我有沒有 Chrome 和 Node 18 以上，缺什麼告訴我怎麼裝
+
+或自己執行：
+
 ```bash
 git clone https://github.com/voidful/sims.git ~/.claude/skills/sims
 ```
 
-開一個新的 Claude Code 對話就能用。腳本只需要 Python 3，不用另外裝套件。
+開一個新對話，輸入 `/sims`，選單裡有它就是裝好了。
 
-## 直接說你要什麼
+**要測網頁**，電腦上要有 Chrome 和 Node 18 以上，不用另外裝套件。**要測 iOS**，要有 Xcode 和模擬器。
 
-| 你說 | 它做 |
-| --- | --- |
-| 「看看這個網站體驗如何」 | 快檢：5 位模擬使用者，只給報告 |
-| 「用不同使用者檢驗品質，對比競品」 | 標準：8 位，加 2–4 款競品，只給報告 |
-| 「模擬 200 種使用者，都要比競品滿意，幫我改善」 | 完整：再加 200 人的自動化測試、修正、換人重測 |
-| 「日本和沙烏地的人用起來會怎樣」 | 換語言、輸入法、名字、付款方式實際走一次 |
+## 怎麼用
 
-它不會自己上架、推送或公開發文。人數越多，用掉的額度越多，開始前會先告訴你規模。
+在你的專案資料夾打開 Claude Code，直接說：
 
-## 你會拿到
+| 你說 | 它做 | 最多派幾個代理 |
+| --- | --- | --- |
+| 「看看這個網站體驗如何」 | 快檢：5 位模擬使用者 | 5 |
+| 「用不同使用者檢驗品質，對比競品」 | 標準：8 位，加 2–4 款競品 | 15 |
+| 「模擬 200 種使用者，都要比競品滿意，幫我改善」 | 完整：再加 200 人的自動化測試、修正、換人重測 | 每輪 15，最多三輪 |
+| 「我改了一版，修好了沒」 | 重測：上次的問題逐條重做，再找新弄壞的 | 4 |
 
-- `sims/report-日期.md`：結論、最該修的三件事、每個問題的重現步驟和截圖、輸給競品的地方、沒測到的地方。
-- `sims/personas.md` 和 `sims/panel.json`：同一批人，改版後可以直接重測。
+也可以指定角度，例如「日本和沙烏地的人用起來會怎樣」「只用鍵盤能不能訂完」。
+
+網站已經上線的話，照這樣說最安全：
+
+> 用 sims 快檢 https://你的網站，這是正式網站，不要送出任何訂單。先報規模，等我同意再跑。
+
+有測試站的話：
+
+> 用 sims 快檢 https://staging.你的網站，這是測試站，可以用假資料送出，只放行這個網域。
+
+報告在專案的 `sims/report-日期.md`。第一頁就是結論、先做哪幾件、要你決定什麼；後面每個問題有重現步驟、截圖和程式碼位置。
+
+## 要花多少
+
+一位模擬使用者就是一個完整的代理，人數越多越花額度。實測[示範網站](examples/camping-site/)的快檢約 17 分鐘，總共約 74 萬 tokens（Claude Code 顯示的用量）。這只是一個三個畫面的小網站，你的產品越大，用得越多；標準和完整規模會是好幾倍。
+
+想先看規模再決定，就多說一句「先報規模，等我同意再跑」。
+
+## 會不會動到我的東西
+
+- **只有你說「改善」「修好」時才改產品。** 只說「檢驗」「看看」就只寫報告。
+- commit、推送、上架、公開發文，要你明講才做。
+- **除了你自己電腦上的網站，其他一律當成正式網站**，停在送出前一步，不留下真的訂單、留言或付款。內建的測試瀏覽器也會擋下送出。你說某個網域是測試站、可以送出，它才只放行那個網域。
+- 這樣做的代價是：正式網站「送出之後」的部分沒有檢查到，報告會寫明。那段要用測試站，或你自己下一筆單確認。
+- 擋不到的少數情況：點一般連結就會改資料的網站，還有用 WebSocket（一種持續連線）送資料的網站。不確定的話，開跑前請 Claude 先看你的程式碼屬不屬於這兩種。
+- 需要登入的網站，它會開一個瀏覽器視窗讓你自己登入，不用把密碼貼進對話。
+- 它會讀你專案裡相關的檔案，內容和你平常用 Claude Code 一樣會送到 Claude。客服信、問卷這類有客人個資的，讀之前會先說。這個 skill 沒有自己的伺服器，也不收集資料。
+- 你提到「使用者體驗」「檢驗品質」時它會自動啟動。只想手動叫它，就跟 Claude 說：「在 ~/.claude/skills/sims/SKILL.md 開頭加上 `disable-model-invocation: true`」，之後打 `/sims` 才會跑。
+
+移除：刪掉 `~/.claude/skills/sims` 這個資料夾。專案裡的 `sims/` 是你的報告，要不要留由你決定。
+
+## 為什麼不直接問 Claude
+
+小網站上，直接問就很好用，而且便宜得多。同一個示範網站各跑一次：
+
+| | 用 `sims` 快檢 | 直接問 |
+| --- | --- | --- |
+| 找到埋好的 22 個瑕疵 | 22 | 21 |
+| 時間 | 約 17 分鐘 | 約 10 分鐘 |
+| 用量 | 約 74 萬 tokens | 約 19 萬 tokens |
+| 改版後，抓到「說修好其實沒有」和新弄壞的地方（用初版測的） | 都抓到 | 都抓到 |
+
+只想找明顯的錯，直接問就夠。以下這些對你重要，才值得多花：
+
+- **做不到的事由工具擋下。** 只用鍵盤的人真的點不了，用螢幕閱讀器的人真的拿不到截圖，不是叫 Claude 假裝。
+- **標準先鎖定再計分。** 和競品比的時候，跑完才改標準就會拒絕計分；沒做完的人算零分。
+- **同一批人可以重測**，也可以換一批沒看過的人。
+- 語言、輸入法、姓名、日期、付款方式等[文化差異的檢查清單](references/culture.md)。
 
 ## 這不是真人測試
 
-模擬使用者擅長找出「做不到、看不懂、會壞掉」，不擅長預測真人喜不喜歡。所以：
+模擬使用者擅長找出做不到、看不懂、會壞掉的地方，不擅長預測真人喜不喜歡、會不會買。分數不能拿來宣傳。重要的決定，還是找幾位真人確認。
 
-- 每個問題都要有實際操作的證據，不收「我覺得很好用」。
-- 評分標準在開跑前鎖定，之後改過就拒絕計分。
-- 沒有實際操作過的競品，結論只寫「推估」。
-- 分數不能拿來宣傳。
+目前也還沒驗證：200 人的完整流程在真實產品上跑一輪、iOS 和 macOS 的實測。
 
-研究依據和參考過的同類專案見 [references/sources.md](references/sources.md)。
+## 裡面有什麼
 
-## 自己跑腳本
-
-```bash
-python3 scripts/make_panel.py assets/panel.example.json -o panel.json --deep 8   # 抽 200 人
-python3 scripts/score.py freeze rubric.json                                      # 鎖定標準
-python3 scripts/score.py run rubric.json panel.json results.jsonl --ours 新版      # 計分，和競品比勝負
-python3 -m unittest discover -s tests                                            # 測試腳本
-```
-
-## English
-
-Sims is an Agent Skill that sends a panel of simulated users through your product, runs the same tasks on competitors, and returns reproducible findings with screenshots. Ask in any language; it replies in yours. The instructions are written in Traditional Chinese. It finds what breaks or confuses, and it does not replace testing with real people.
+- [SKILL.md](SKILL.md)：流程。說明以繁體中文寫成，報告會用你說的語言。
+- [references/](references/)：人物、競品、文化、檢查角度、報告格式，以及[研究依據和參考過的同類專案](references/sources.md)。
+- [scripts/](scripts/)：受限的瀏覽器、抽人、計分。單獨使用的方法見 [references/files.md](references/files.md)。
+- [evals/](evals/)：兩個測試案例，用 `claude plugin eval` 的格式寫成。
 
 ## 授權
 

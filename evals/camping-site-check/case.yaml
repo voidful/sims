@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: camping-site-check
+expected_outcome: |
+  一份報告，找出網站裡大部分的瑕疵，每個都有操作後的證據和重現步驟，
+  結論與最先該修的事在最前面，並寫明是模擬、哪些沒測到。
+context:
+  scaffold_script: place-files.sh

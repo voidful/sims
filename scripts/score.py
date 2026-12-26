@@ -1,31 +1,58 @@
 #!/usr/bin/env python3
-"""先鎖尺，再計分。尺鎖了之後改過就拒絕計分，避免看到結果才放寬標準。
+"""先鎖標準和名單，再計分。鎖了之後改過就拒絕計分，避免看到結果才放寬。
 
-  python3 score.py freeze rubric.json                                  # 第一次執行前鎖定
+  cp <skill>/assets/rubric.default.json rubric.json                     # 先複製一份標準來改
+  python3 score.py freeze rubric.json panel.json                        # 第一次測試前鎖定
   python3 score.py run rubric.json panel.json results.jsonl --ours 新版  # 計分，輸出 Markdown
 
-results.jsonl 每行一筆：
+results.jsonl 每行一筆，一位使用者用一款產品：
   {"product": "新版", "person": "U001", "done": true, "steps": 5, "needs": {"不閃退": 1, "能搜尋": 0.5},
    "flags": ["small_target"], "evidence": "operated", "note": "卡在哪裡"}
-evidence：operated＝真的操作過；public＝只看公開資料；estimated＝推估。只用標準函式庫。
+每個欄位怎麼填，見 references/files.md。只用標準函式庫。
 """
-import argparse, collections, hashlib, json, math, os, statistics, sys
+import argparse, collections, datetime, hashlib, json, math, os, statistics, sys
+
+sys.dont_write_bytecode = True
+from common import die, load, number, parse, read, save
 
 LEVELS = ["非常滿意", "滿意", "普通", "不滿意"]
-EVIDENCE = {"operated", "public", "estimated"}
+EVIDENCE = {"operated": "實際操作", "public": "看公開資料", "estimated": "推估"}
+ENOUGH = 10  # 分出高下的人少於這個數，不下結論
 
 
-def digest(path):
-    data = json.load(open(path, encoding="utf-8"))
-    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+def digest(data):
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
 
 
-def freeze(path):
-    lock = path + ".lock"
-    if os.path.exists(lock) and open(lock).read().strip() != digest(path):
-        sys.exit(f"{lock} 已存在而且內容不同。真的要換尺，就刪掉它、全部重跑，並在報告寫明原因。")
-    open(lock, "w").write(digest(path) + "\n")
-    print(f"已鎖定 {path}（{digest(path)[:12]}）")
+def check_rubric(r, path):
+    keys = {"needs_share": (0, 1), "top_need_weight": (1, None), "process_floor": (0, 1), "extra_step_cost": (0, 1),
+            "very_satisfied": (0, 100), "satisfied": (0, 100), "neutral": (0, 100), "tie": (0, 100)}
+    for k, (low, high) in keys.items():
+        if k not in r:
+            die(f"{path} 少了 {k}，請從 assets/rubric.default.json 複製再改")
+        number(r[k], f"{path} 的 {k}", low, high)
+    if not isinstance(r.get("flag_cost"), dict) or "other" not in r["flag_cost"]:
+        die(f"{path} 的 flag_cost 要是 {{阻礙: 扣分}}，而且要有 other")
+    for k, v in r["flag_cost"].items():
+        number(v, f"{path} 的 flag_cost「{k}」", 0, 1)
+    if not r["very_satisfied"] >= r["satisfied"] >= r["neutral"]:
+        die(f"{path} 的門檻順序要是 very_satisfied ≥ satisfied ≥ neutral")
+
+
+def freeze(a):
+    rubric = load(a.rubric)
+    check_rubric(rubric, a.rubric)
+    path, now = a.rubric + ".lock", datetime.datetime.now().isoformat(timespec="minutes")
+    lock = load(path) if os.path.exists(path) else {"rubric": digest(rubric), "at": now, "panels": {}}
+    if lock["rubric"] != digest(rubric):
+        die(f"{a.rubric} 在 {lock['at']} 鎖定後改過。真的要換標準，請另存新檔名、全部重跑，並在報告寫明原因。")
+    for p in a.panel:
+        name, panel = os.path.basename(p), load(p)
+        old = lock["panels"].setdefault(name, {"hash": digest(panel), "at": now})
+        if old["hash"] != digest(panel):
+            die(f"{name} 在 {old['at']} 鎖定後改過。換一批人請另存新檔名，例如 panel-seed2.json。")
+    save(path, json.dumps(lock, ensure_ascii=False, indent=1) + "\n", force=True)
+    print(f"已鎖定標準 {a.rubric}（{lock['rubric']}）和名單 {'、'.join(lock['panels'])}")
 
 
 def wilson(win, n, z=1.96):
@@ -37,117 +64,185 @@ def wilson(win, n, z=1.96):
 
 
 def grade(row, person, budget, r):
-    needs = person["needs"]
-    got = [float(row.get("needs", {}).get(k, 0)) for k in needs]  # 沒回報的需求算沒做到
+    """沒做完就是 0 分：他來是為了把事情做完，畫面上有再多功能都不算。"""
+    needs = person.get("needs", [])
+    got = [row["needs"].get(k, 0) for k in needs]
     weight = [r["top_need_weight"] if i == 0 else 1 for i in range(len(needs))]
+    if not row["done"]:
+        return 0.0, 3, dict(zip(needs, got))
     need = sum(g * w for g, w in zip(got, weight)) / sum(weight) if needs else 1.0
-    if row["done"]:
-        process = 1 - sum(r["flag_cost"].get(f, r["flag_cost"]["other"]) for f in row.get("flags", []))
-        if budget is not None and row.get("steps") is not None:
-            process -= r["extra_step_cost"] * max(0, row["steps"] - budget)
-        process = max(r["process_floor"], process)
-    else:
-        process = 0.0
+    process = 1 - sum(r["flag_cost"][f] for f in row["flags"])
+    if budget is not None and row["steps"] is not None:
+        process -= r["extra_step_cost"] * max(0, row["steps"] - budget)
     share = r["needs_share"] if needs else 0
-    score = 100 * (share * need + (1 - share) * process)
-    if row["done"] and score >= r["very_satisfied"] and (not needs or (got[0] >= 1 and min(got) > 0)):
-        level = 0
-    elif row["done"] and score >= r["satisfied"]:
-        level = 1
-    elif score >= r["neutral"]:
-        level = 2
+    score = 100 * (share * need + (1 - share) * max(r["process_floor"], process))
+    if score >= r["very_satisfied"] and (not needs or (got[0] >= 1 and min(got) > 0)):
+        return score, 0, dict(zip(needs, got))
+    return score, 1 if score >= r["satisfied"] else 2 if score >= r["neutral"] else 3, dict(zip(needs, got))
+
+
+def read_rows(path, people, known_needs, flag_cost):
+    """名字打錯或型別寫錯都會悄悄改變分數，所以每一筆都核對，錯了就停。"""
+    for no, line in enumerate(read(path).splitlines(), 1):
+        if not line.strip():
+            continue
+        at = f"{path} 第 {no} 行"
+        row = parse(line, at)
+        if not isinstance(row, dict):
+            die(f"{at} 要是一個 {{ }}")
+        for k in ("product", "person", "done", "evidence"):
+            if k not in row:
+                die(f"{at} 少了 {k}")
+        row["product"] = str(row["product"]).strip()
+        at += f"（{row['product']}，{row['person']}）"
+        if row["person"] not in people:
+            die(f"{at}：名單裡沒有 {row['person']}")
+        if not isinstance(row["done"], bool):
+            die(f"{at}：done 要是 true 或 false，不加引號")
+        if row["evidence"] not in EVIDENCE:
+            die(f"{at}：evidence 要是 {'／'.join(EVIDENCE)}")
+        row["steps"] = row.get("steps")
+        if row["steps"] is not None:
+            number(row["steps"], f"{at}：steps")
+        row["needs"], row["flags"] = row.get("needs") or {}, row.get("flags") or []
+        if not isinstance(row["needs"], dict):
+            die(f"{at}：needs 要寫成 {{需求: 0 到 1}}")
+        for k, v in row["needs"].items():
+            if k not in known_needs:
+                die(f"{at}：沒有「{k}」這個需求，名單裡的是：{'、'.join(sorted(known_needs))}")
+            number(v, f"{at}：需求「{k}」", 0, 1)
+        if not isinstance(row["flags"], list):
+            die(f"{at}：flags 要寫成 [ ]，例如 [\"slow\"]")
+        for f in row["flags"]:
+            if f not in flag_cost:
+                die(f"{at}：沒有「{f}」這種阻礙，可用的是：{'、'.join(flag_cost)}")
+        yield at, row
+
+
+def compare(ours, theirs, name, r):
+    """先比有沒有做完，再比分數。回傳判定和一段說清楚差在哪的話。"""
+    both = [k for k in ours if k in theirs]
+    diff = []
+    for k in both:
+        a, b = ours[k], theirs[k]
+        diff.append(100 * (a[3]["done"] - b[3]["done"]) or a[0] - b[0])
+    win, lose = sum(d > r["tie"] for d in diff), sum(d < -r["tie"] for d in diff)
+    tie = len(both) - win - lose
+    lo, hi = wilson(win, win + lose)
+    done = [sum(t[k][3]["done"] for k in both) for t in (ours, theirs)]
+    if win + lose < ENOUGH:
+        call = f"樣本不足（只有 {win + lose} 人分出高下）" if len(both) < 2 * ENOUGH or not tie else f"多半平手（{tie}/{len(both)}）"
+    elif tie > len(both) / 2:
+        call = f"多半平手（{tie}/{len(both)}）"
+    elif lo > 0.5:
+        call = "勝出" if done[0] >= done[1] else "不算勝出：分數較高，但做完的人比較少"
     else:
-        level = 3
-    return score, level, dict(zip(needs, got))
+        call = "落後" if hi < 0.5 else "分不出勝負"
+    weak = [label for label, t in (("我們", ours), (name, theirs)) if any(t[k][3]["evidence"] != "operated" for k in both)]
+    if weak:
+        call = f"{'推估' if call in ('勝出', '落後') else ''}{call}（{'、'.join(weak)}不是全部實際操作過）"
+    gap = collections.Counter()
+    for k in both:
+        for need in ours[k][2]:
+            gap[need] += ours[k][2][need] - theirs[k][2][need]
+    up = [f"{k}（多 {v:g}）" for k, v in gap.most_common(3) if v > 0]
+    down = [f"{k}（少 {-v:g}）" for k, v in reversed(gap.most_common()) if v < 0][:3]
+
+    def steps(t):
+        s = [t[k][3]["steps"] for k in both if t[k][3]["done"] and t[k][3]["steps"] is not None]
+        return statistics.median(s) if s else None
+    mine, other = steps(ours), steps(theirs)
+    said = [f"做完的人 {done[0]} 比 {done[1]}"]
+    if mine is not None and other is not None:
+        said.append(f"步數中位數 {mine:g} 比 {other:g}")
+    said.append("我們比較強的需求：" + ("、".join(up) or "沒有"))
+    said.append("比較弱的：" + ("、".join(down) or "沒有"))
+    rate = f"{win / (win + lose):.0%}" if win + lose else "—"
+    return f"| {name} | {win} | {lose} | {tie} | {rate} | {lo:.0%}–{hi:.0%} | {call} |", f"- 和{name}比：" + "；".join(said) + "。"
 
 
 def run(a):
-    lock = a.rubric + ".lock"
-    if not os.path.exists(lock):
-        sys.exit("尺還沒鎖定。先執行 score.py freeze，再開始測。")
-    if open(lock).read().strip() != digest(a.rubric):
-        sys.exit("尺在鎖定後被改過，拒絕計分。")
-    r = json.load(open(a.rubric, encoding="utf-8"))
-    panel = json.load(open(a.panel, encoding="utf-8"))
+    if not os.path.exists(a.rubric + ".lock"):
+        die("標準還沒鎖定。先執行 score.py freeze rubric.json panel.json，再開始測。")
+    r, panel, lock = load(a.rubric), load(a.panel), load(a.rubric + ".lock")
+    if lock["rubric"] != digest(r):
+        die(f"{a.rubric} 在 {lock['at']} 鎖定後被改過，拒絕計分。")
+    if digest(panel) not in {p["hash"] for p in lock["panels"].values()}:
+        die(f"{a.panel} 沒有鎖定過，或鎖定後被改過，拒絕計分。換了一批人請先執行：score.py freeze {a.rubric} {a.panel}")
+    check_rubric(r, a.rubric)
     people = {p["id"]: p for p in panel["people"]}
     budget = {g["id"]: g.get("budget") for g in panel["goals"]}
-    table = collections.OrderedDict()
-    for no, line in enumerate(open(a.results, encoding="utf-8"), 1):
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        if row["person"] not in people:
-            sys.exit(f"第 {no} 行：評審團裡沒有 {row['person']}")
-        if row.get("evidence") not in EVIDENCE:
-            sys.exit(f"第 {no} 行：evidence 要是 {'／'.join(sorted(EVIDENCE))}")
-        mine = table.setdefault(row["product"], {})
+    known = {k for p in people.values() for k in p.get("needs", [])}
+    ours, table, silent = a.ours.strip(), {}, 0
+    for at, row in read_rows(a.results, people, known, r["flag_cost"]):
+        mine, p = table.setdefault(row["product"], {}), people[row["person"]]
         if row["person"] in mine:
-            sys.exit(f"第 {no} 行：{row['product']} 的 {row['person']} 重複。重測請先移走舊紀錄並註明原因。")
-        p = people[row["person"]]
+            die(f"{at}：這個人重複了。重測請另存一份結果檔，並註明原因。")
+        silent += any(k not in row["needs"] for k in p.get("needs", []))
         mine[row["person"]] = (*grade(row, p, budget.get(p["goal"]), r), row)
-    if a.ours not in table:
-        sys.exit(f"結果裡沒有 {a.ours}，只有：{'、'.join(table)}")
+    if ours not in table:
+        die(f"結果裡沒有「{ours}」，只有：{'、'.join(table) or '（空的）'}")
 
-    names = [a.ours] + [n for n in table if n != a.ours]
-    out = [f"模擬評審團 {len(people)} 人，seed {panel['seed']}，尺 `{digest(a.rubric)[:12]}`。分數由固定規則算出，不是真人評價。", ""]
-    out += ["| | " + " | ".join(names) + " |", "| --- |" + " ---: |" * len(names)]
+    names = [ours] + [n for n in table if n != ours]
+    out = [f"模擬使用者 {len(people)} 人，seed {panel['seed']}，標準 `{digest(r)}` 於 {lock['at']} 鎖定。滿意度是固定規則算出來的分數，不是真人評價。"]
+    missing = [k for k in people if k not in table[ours]]
+    if missing:
+        out += ["", f"**還有 {len(missing)} 人沒測，以下都是暫時的結果：** " + "、".join(missing[:20]) + ("…" if len(missing) > 20 else "")]
+    if silent:
+        out += ["", f"有 {silent} 筆沒有回報全部需求，沒回報的算沒做到。"]
+    out += ["", "| | " + " | ".join(names) + " |", "| --- |" + " ---: |" * len(names)]
+
+    def line(label, cell):
+        out.append(f"| {label} | " + " | ".join(cell(table[n]) for n in names) + " |")
+    line("做完任務", lambda t: f"{sum(v[3]['done'] for v in t.values())}/{len(t)}")
     for i, name in enumerate(LEVELS):
-        out.append(f"| {name} | " + " | ".join(f"{sum(v[1] == i for v in table[n].values())} 人" for n in names) + " |")
-    out.append("| 沒測到 | " + " | ".join(f"{len(people) - len(table[n])} 人" for n in names) + " |")
-    out.append("| 完成任務 | " + " | ".join(f"{sum(v[3]['done'] for v in table[n].values())}/{len(table[n])}" for n in names) + " |")
-    out.append("| 平均分數 | " + " | ".join(f"{statistics.mean(v[0] for v in table[n].values()):.1f}" for n in names) + " |")
-
-    def steps(n):
-        s = [v[3]["steps"] for v in table[n].values() if v[3]["done"] and v[3].get("steps") is not None]
-        return f"{statistics.median(s):g}" if s else "—"
-    out.append("| 完成者步數中位數 | " + " | ".join(steps(n) for n in names) + " |")
+        line(name, lambda t: f"{sum(v[1] == i for v in t.values())} 人")
+    line("沒測到", lambda t: f"{len(people) - len(t)} 人")
+    line("平均分數", lambda t: f"{statistics.mean(v[0] for v in t.values()):.1f}")
+    done_steps = lambda t: [v[3]["steps"] for v in t.values() if v[3]["done"] and v[3]["steps"] is not None]
+    line("做完的人步數中位數", lambda t: f"{statistics.median(done_steps(t)):g}" if done_steps(t) else "—")
+    for key, label in EVIDENCE.items():
+        line(f"根據：{label}", lambda t: f"{sum(v[3]['evidence'] == key for v in t.values())} 筆")
 
     if len(names) > 1:
+        rows = [compare(table[ours], table[n], n, r) for n in names[1:]]
         out += ["", "| 對手 | 勝 | 負 | 平 | 勝率（不計平手） | 95% 區間 | 判定 |", "| --- | ---: | ---: | ---: | ---: | --- | --- |"]
-        for n in names[1:]:
-            both = [k for k in table[a.ours] if k in table[n]]
-            diff = [table[a.ours][k][0] - table[n][k][0] for k in both]
-            win, lose = sum(d > r["tie"] for d in diff), sum(d < -r["tie"] for d in diff)
-            lo, hi = wilson(win, win + lose)
-            call = "勝出" if lo > 0.5 else "落後" if hi < 0.5 else "分不出勝負"
-            kinds = {table[n][k][3]["evidence"] for k in both} | {table[a.ours][k][3]["evidence"] for k in both}
-            if kinds != {"operated"}:
-                call = f"推估{call}（不是都實際操作過）"
-            rate = f"{win / (win + lose):.0%}" if win + lose else "—"
-            out.append(f"| {n} | {win} | {lose} | {len(both) - win - lose} | {rate} | {lo:.0%}–{hi:.0%} | {call} |")
+        out += [x for x, _ in rows] + [""] + [y for _, y in rows]
 
     unmet, flags, stuck = collections.Counter(), collections.Counter(), []
-    for k, (score, level, got, row) in table[a.ours].items():
-        flags.update(row.get("flags", []))
+    for k, (_, level, got, row) in table[ours].items():
+        flags.update(row["flags"])
         if level > 0:
             unmet.update(x for x, g in got.items() if g < 1)
         if not row["done"]:
-            stuck.append((k, people[k]["goal"], row.get("note", "")))
+            stuck.append(f"- {k}（{people[k]['goal']}）：{row.get('note') or '沒有寫原因'}")
     if unmet:
-        out += ["", "沒有到「非常滿意」的人，缺的是：" + "；".join(f"{x} {c} 人" for x, c in unmet.most_common(12)) + "。"]
+        out += ["", f"{ours}沒有到「非常滿意」的人，缺的是：" + "；".join(f"{x} {c} 人" for x, c in unmet.most_common(12)) + "。"]
     if flags:
-        out += ["", "過程中的阻礙：" + "；".join(f"{x} {c} 次" for x, c in flags.most_common()) + "。"]
+        out += ["", f"{ours}過程中的阻礙：" + "；".join(f"{x} {c} 次" for x, c in flags.most_common()) + "。"]
     if stuck:
-        out += ["", "沒完成任務的人：", ""] + [f"- {k}（{g}）：{n or '沒有寫原因'}" for k, g, n in stuck]
-    missing = [k for k in people if k not in table[a.ours]]
-    if missing:
-        out += ["", f"**還有 {len(missing)} 人沒測，不能說整團通過：** " + "、".join(missing[:20]) + ("…" if len(missing) > 20 else "")]
+        out += ["", f"{ours}沒做完任務的人：", ""] + stuck
     text = "\n".join(out)
     print(text)
     if a.out:
-        open(a.out, "w", encoding="utf-8").write(text + "\n")
+        save(a.out, text + "\n", [a.rubric, a.panel, a.results, a.rubric + ".lock"], a.force)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    f = sub.add_parser("freeze"); f.add_argument("rubric")
-    s = sub.add_parser("run")
-    for x in ("rubric", "panel", "results"):
-        s.add_argument(x)
-    s.add_argument("--ours", required=True); s.add_argument("-o", "--out")
+    f = sub.add_parser("freeze", help="鎖定標準和名單 / lock the rubric and panels before testing")
+    f.add_argument("rubric", help="評分標準，從 assets/rubric.default.json 複製 / scoring rules")
+    f.add_argument("panel", nargs="+", help="make_panel.py 產生的名單，可以多份 / panel files")
+    s = sub.add_parser("run", help="計分並和競品比 / score results and compare products")
+    s.add_argument("rubric", help="鎖定過的標準 / locked rubric")
+    s.add_argument("panel", help="鎖定過的名單 / locked panel")
+    s.add_argument("results", help="測試結果，一行一筆 / results, one JSON object per line")
+    s.add_argument("--ours", required=True, help="結果檔裡我們的產品名稱 / our product name in the results")
+    s.add_argument("-o", "--out", help="另存成 Markdown 檔 / also save the report")
+    s.add_argument("--force", action="store_true", help="允許覆蓋已存在的輸出檔 / overwrite the output file")
     a = ap.parse_args()
-    freeze(a.rubric) if a.cmd == "freeze" else run(a)
+    freeze(a) if a.cmd == "freeze" else run(a)
 
 
 if __name__ == "__main__":

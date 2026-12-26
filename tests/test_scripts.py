@@ -22,109 +22,216 @@ class Panel(unittest.TestCase):
                       {"id": "w", "say": "W", "only_if": {"device": ["手錶"]}, "keep_device": True}],
         }
 
+    def draw(self, cfg, *args):
+        path = self.dir / "c.json"
+        path.write_text(cfg if isinstance(cfg, str) else json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        return call("make_panel.py", path, "-o", self.dir / "p.json", "--force", *args)
+
     def make(self, cfg, *args):
-        path, out = self.dir / "c.json", self.dir / "p.json"
-        path.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
-        r = call("make_panel.py", path, "-o", out, *args)
-        return r, json.loads(out.read_text(encoding="utf-8"))
+        r = self.draw(cfg, *args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads((self.dir / "p.json").read_text(encoding="utf-8"))
+
+    def refused(self, cfg, expect, *args):
+        r = self.draw(cfg, *args)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn(expect, r.stderr)
 
     def example(self):
         return json.loads((ROOT / "assets/panel.example.json").read_text(encoding="utf-8"))
 
     def test_same_seed_same_people_and_new_seed_new_people(self):
         cfg = self.example()
-        a, b, c = self.make(cfg)[1], self.make(cfg)[1], self.make(cfg, "--seed", "2")[1]
+        a, b, c = self.make(cfg), self.make(cfg), self.make(cfg, "--seed", "2")
         self.assertEqual(a, b)
         self.assertNotEqual(a["people"], c["people"])
 
     def test_every_option_is_represented(self):
         cfg = self.example()
-        people = self.make(cfg)[1]["people"]
+        people = self.make(cfg)["people"]
         self.assertEqual(len(people), 200)
         for axis, options in cfg["axes"].items():
             self.assertEqual({p[axis] for p in people}, set(options), axis)
 
-    def test_impossible_combinations_never_appear(self):
-        people = self.make(self.example())[1]["people"]
-        self.assertFalse([p for p in people if p["access"] == "只用鍵盤" and p["device"].startswith("iP")])
-        people = self.make(self.small, "--size", "40")[1]["people"]
-        self.assertTrue(all(p["device"] == "手錶" for p in people if p["goal"] == "w"))
+    def test_impossible_combinations_never_appear_even_after_a_lap(self):
+        for lap in ("0", "1", "2", "3"):
+            people = self.make(self.example(), "--lap", lap)["people"]
+            self.assertFalse([p for p in people if p["access"] == "只用鍵盤" and p["device"].startswith("iP")], lap)
+            cfg = {**self.small, "goals": [self.small["goals"][0], {**self.small["goals"][1], "keep_device": False}],
+                   "exclude": [{"device": ["手錶"], "appearance": ["深色"]}]}
+            people = self.make(cfg, "--size", "40", "--lap", lap)["people"]
+            self.assertTrue(all(p["device"] == "手錶" for p in people if p["goal"] == "w"), lap)
+            self.assertFalse([p for p in people if p["device"] == "手錶" and p["appearance"] == "深色"], lap)
 
     def test_contradicting_rules_are_reported(self):
-        r, _ = self.make({**self.small, "exclude": [{"device": ["手機", "手錶", "桌機"]}]}, "--size", "10")
+        r = self.draw({**self.small, "exclude": [{"device": ["手機", "手錶", "桌機"]}]}, "--size", "10")
         self.assertEqual(r.returncode, 1)
         self.assertIn("警告", r.stderr)
 
     def test_lap_moves_devices_flips_looks_keeps_goals(self):
-        before = self.make(self.small, "--size", "40")[1]["people"]
-        after = self.make(self.small, "--size", "40", "--lap", "2")[1]["people"]
+        before = self.make(self.small, "--size", "40")["people"]
+        after = self.make(self.small, "--size", "40", "--lap", "2")["people"]
         self.assertTrue(all(a["goal"] == b["goal"] and a["appearance"] != b["appearance"] for a, b in zip(before, after)))
         self.assertTrue(all((a["device"] == b["device"]) == (a["goal"] == "w") for a, b in zip(before, after)))
 
     def test_deep_picks_are_distinct_people(self):
-        panel = self.make(self.example(), "--deep", "8")[1]
-        self.assertEqual(len(set(panel["deep"])), 8)
+        self.assertEqual(len(set(self.make(self.example(), "--deep", "8")["deep"])), 8)
+
+    def test_typos_in_rules_stop_the_draw(self):
+        self.refused({**self.small, "exclude": [{"device": ["手表"]}]}, "手表")
+        self.refused({**self.small, "exclude": [{"devcie": ["手錶"]}]}, "devcie")
+        self.refused({**self.small, "goals": [{"id": "w", "say": "W", "only_if": {"device": ["手表"]}}]}, "手表")
+        self.refused({**self.small, "device_groups": {"x": ["平板"]}}, "平板")
+
+    def test_bad_numbers_and_structure_are_explained(self):
+        self.refused({**self.small, "axes": {}}, "axes")
+        self.refused({**self.small, "axes": {"goal": {"x": 1}}}, "goal")
+        self.refused({**self.small, "axes": {"device": {"手機": -3}}}, "手機")
+        self.refused({**self.small, "axes": {"device": {"手機": "3"}}}, "手機")
+        self.refused({**self.small, "needs": {"快": 0}}, "快")
+        self.refused({**self.small, "goals": [{"id": "a", "say": "A"}] * 2}, "重複")
+        for size in ("0", "-5"):
+            self.refused(self.small, "人數", "--size", size)
+
+    def test_common_json_slips_name_the_file_and_line(self):
+        self.refused('{\n "axes": {},\n}', "第 3 行")
+        self.refused('{"axes": {}} // 註解', "c.json 第 1 行")
+        self.assertEqual(self.draw("\ufeff" + json.dumps(self.small)).returncode, 0)
+
+    def test_existing_files_are_not_overwritten(self):
+        self.draw(self.small, "--size", "5")
+        config, out = self.dir / "c.json", self.dir / "p.json"
+        self.assertIn("已經存在", call("make_panel.py", config, "-o", out, "--size", "6").stderr)
+        self.assertIn("同一個檔案", call("make_panel.py", config, "-o", config, "--force").stderr)
+        self.assertEqual(call("make_panel.py", config, "-o", self.dir / "new" / "p.json").returncode, 0)
 
 
 class Score(unittest.TestCase):
     def setUp(self):
         self.dir = pathlib.Path(tempfile.mkdtemp())
-        self.rubric = self.dir / "rubric.json"
+        self.rubric, self.panel = self.dir / "rubric.json", self.dir / "panel.json"
         self.rubric.write_text((ROOT / "assets/rubric.default.json").read_text(encoding="utf-8"), encoding="utf-8")
-        self.panel = self.dir / "panel.json"
-        people = [{"id": f"U{i:03d}", "goal": "g", "needs": ["不閃退", "能搜尋"]} for i in range(1, 21)]
-        self.panel.write_text(json.dumps({"seed": 1, "goals": [{"id": "g", "say": "G", "budget": 3}], "people": people}), encoding="utf-8")
+        self.write_panel()
+        self.assertEqual(self.freeze().returncode, 0)
+
+    def write_panel(self, n=20, budget=3, seed=1):
+        people = [{"id": f"U{i:03d}", "goal": "g", "needs": ["不閃退", "能搜尋"]} for i in range(1, n + 1)]
+        self.panel.write_text(json.dumps({"seed": seed, "goals": [{"id": "g", "say": "G", "budget": budget}], "people": people}), encoding="utf-8")
 
     def rows(self, product, n=20, need=1, evidence="operated", **more):
         return [{"product": product, "person": f"U{i:03d}", "done": True, "steps": 3,
                  "needs": {"不閃退": need, "能搜尋": need}, "evidence": evidence, **more} for i in range(1, n + 1)]
 
-    def run_score(self, rows):
+    def run_score(self, rows, *args):
         path = self.dir / "r.jsonl"
-        path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
-        return call("score.py", "run", self.rubric, self.panel, path, "--ours", "我們")
+        path.write_text(rows if isinstance(rows, str) else "\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+        return call("score.py", "run", self.rubric, self.panel, path, "--ours", "我們", *args)
 
-    def freeze(self):
-        return call("score.py", "freeze", self.rubric)
+    def freeze(self, *panels):
+        return call("score.py", "freeze", self.rubric, *(panels or [self.panel]))
 
-    def test_refuses_without_a_frozen_rubric_and_after_a_change(self):
-        self.assertIn("還沒鎖定", self.run_score(self.rows("我們")).stderr)
-        self.freeze()
+    def refused(self, rows, expect):
+        r = self.run_score(rows)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn(expect, r.stderr)
+
+    def verdict(self, ours, theirs):
+        r = self.run_score(ours + theirs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return next(x for x in r.stdout.splitlines() if x.startswith("| 對手 |") and "勝率" not in x)
+
+    def test_refuses_without_a_lock(self):
+        other = self.dir / "other.json"
+        other.write_text(self.rubric.read_text(encoding="utf-8"), encoding="utf-8")
+        r = call("score.py", "run", other, self.panel, self.rubric, "--ours", "我們")
+        self.assertIn("還沒鎖定", r.stderr)
+
+    def test_changing_the_rubric_after_locking_is_refused(self):
         self.assertEqual(self.run_score(self.rows("我們")).returncode, 0)
         self.rubric.write_text(self.rubric.read_text(encoding="utf-8").replace('"satisfied": 75', '"satisfied": 10'), encoding="utf-8")
-        self.assertIn("拒絕計分", self.run_score(self.rows("我們")).stderr)
+        self.refused(self.rows("我們"), "拒絕計分")
         self.assertNotEqual(self.freeze().returncode, 0)
 
+    def test_changing_the_panel_after_locking_is_refused(self):
+        self.write_panel(budget=15)
+        self.refused(self.rows("我們"), "拒絕計分")
+        self.assertNotEqual(self.freeze().returncode, 0)
+
+    def test_fresh_people_can_be_added_to_the_same_rubric(self):
+        first, self.panel = self.panel, self.dir / "panel-seed2.json"
+        self.write_panel(seed=2)
+        self.assertEqual(self.freeze().returncode, 0)
+        self.assertEqual(self.run_score(self.rows("我們")).returncode, 0)
+        self.panel = first
+        self.assertEqual(self.run_score(self.rows("我們")).returncode, 0)
+
+    def test_bad_rubric_cannot_be_locked(self):
+        for change in ('{"needs_share": 3}', "{}"):
+            path = self.dir / f"bad{len(change)}.json"
+            path.write_text(change, encoding="utf-8")
+            r = call("score.py", "freeze", path, self.panel)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertNotIn("Traceback", r.stderr)
+
     def test_untested_people_are_called_out(self):
-        self.freeze()
         self.assertIn("還有 3 人沒測", self.run_score(self.rows("我們", 17)).stdout)
 
-    def test_unreported_need_counts_as_missing(self):
-        self.freeze()
-        rows = self.rows("我們")
-        for r in rows:
-            r["needs"] = {"不閃退": 1}
-        self.assertIn("| 非常滿意 | 0 人 |", self.run_score(rows).stdout)
-
-    def test_unfinished_task_is_never_satisfied(self):
-        self.freeze()
-        out = self.run_score(self.rows("我們", done=False)).stdout
+    def test_unreported_need_counts_as_missing_and_is_mentioned(self):
+        out = self.run_score(self.rows("我們", needs={"不閃退": 1})).stdout
         self.assertIn("| 非常滿意 | 0 人 |", out)
-        self.assertIn("| 滿意 | 0 人 |", out)
+        self.assertIn("20 筆沒有回報全部需求", out)
 
-    def test_win_needs_operated_evidence(self):
-        self.freeze()
-        won = self.run_score(self.rows("我們") + self.rows("對手", need=0)).stdout
-        self.assertIn("| 勝出 |", won)
-        guessed = self.run_score(self.rows("我們") + self.rows("對手", need=0, evidence="public")).stdout
-        self.assertIn("推估勝出", guessed)
-        self.assertIn("分不出勝負", self.run_score(self.rows("我們") + self.rows("對手")).stdout)
+    def test_unfinished_task_scores_nothing(self):
+        out = self.run_score(self.rows("我們", done=False)).stdout
+        self.assertIn("| 不滿意 | 20 人 |", out)
+        self.assertIn("| 平均分數 | 0.0 |", out)
 
-    def test_bad_rows_stop_the_run(self):
+    def test_not_finishing_never_beats_finishing(self):
+        self.assertIn("| 落後 |", self.verdict(self.rows("我們", done=False), self.rows("對手", need=0)))
+
+    def test_win_needs_operated_evidence_and_enough_people(self):
+        self.assertIn("| 勝出 |", self.verdict(self.rows("我們"), self.rows("對手", need=0)))
+        self.assertIn("推估勝出（對手不是全部實際操作過）", self.verdict(self.rows("我們"), self.rows("對手", need=0, evidence="public")))
+        self.assertIn("樣本不足", self.verdict(self.rows("我們", 4), self.rows("對手", 4, need=0)))
+        self.assertIn("多半平手", self.verdict(self.rows("我們"), self.rows("對手", 5, need=0) + self.rows("對手")[5:]))
+
+    def test_higher_score_with_fewer_finishers_is_not_a_win(self):
+        ours = self.rows("我們", 14) + self.rows("我們", done=False)[14:]
+        theirs = self.rows("對手", need=0)
+        self.assertIn("分不出勝負", self.verdict(ours, theirs))
+        self.write_panel(100)
+        self.panel = self.panel.rename(self.dir / "big.json")
         self.freeze()
-        self.assertIn("重複", self.run_score(self.rows("我們") + self.rows("我們", 1)).stderr)
-        self.assertIn("evidence", self.run_score(self.rows("我們", evidence="好像有")).stderr)
-        self.assertIn("沒有 U999", self.run_score([{**self.rows("我們", 1)[0], "person": "U999"}]).stderr)
+        ours = self.rows("我們", 80) + self.rows("我們", 100, done=False)[80:]
+        self.assertIn("不算勝出", self.verdict(ours, self.rows("對手", 100, need=0)))
+
+    def test_evidence_is_always_shown(self):
+        self.assertIn("| 根據：推估 | 20 筆 |", self.run_score(self.rows("我們", evidence="estimated")).stdout)
+
+    def test_stray_spaces_do_not_split_a_product(self):
+        self.assertIn("| 勝出 |", self.verdict(self.rows("我們 "), self.rows("對手", 10, need=0) + self.rows("對手 ", need=0)[10:]))
+
+    def test_typos_and_wrong_types_stop_with_a_line_number(self):
+        good = self.rows("我們", 1)[0]
+        for change, expect in [({"needs": {"不會閃退": 1}}, "不會閃退"), ({"needs": {"不閃退": 80}}, "不閃退"), ({"needs": [1]}, "needs"),
+                               ({"flags": ["dead-end"]}, "dead-end"), ({"flags": "error"}, "flags"), ({"done": "false"}, "done"),
+                               ({"steps": "7"}, "steps"), ({"steps": -9}, "steps"), ({"evidence": "好像有"}, "evidence"),
+                               ({"person": "U999"}, "沒有 U999")]:
+            self.refused([good, {**good, "person": "U002", **change}], expect)
+            self.refused([good, {**good, "person": "U002", **change}], "第 2 行")
+        self.refused([good, good], "重複")
+        self.refused([{k: v for k, v in good.items() if k != "done"}], "少了 done")
+        self.refused(json.dumps(good) + ",", "第 1 行")
+
+    def test_report_never_overwrites_inputs(self):
+        self.assertIn("同一個檔案", self.run_score(self.rows("我們"), "-o", self.dir / "r.jsonl", "--force").stderr)
+        self.assertIn("同一個檔案", self.run_score(self.rows("我們"), "-o", self.rubric, "--force").stderr)
+        mine = self.dir / "report.md"
+        mine.write_text("我手寫的", encoding="utf-8")
+        self.assertIn("已經存在", self.run_score(self.rows("我們"), "-o", mine).stderr)
+        self.assertEqual(mine.read_text(encoding="utf-8"), "我手寫的")
 
 
 if __name__ == "__main__":

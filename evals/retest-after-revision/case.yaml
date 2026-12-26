@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: retest-after-revision
+expected_outcome: |
+  逐條重做上次的問題，指出改版紀錄宣稱修好、其實沒修好的那一條，
+  並找到這次修正帶來的新問題。上次的報告沒有被蓋掉。
+context:
+  scaffold_script: place-files.sh

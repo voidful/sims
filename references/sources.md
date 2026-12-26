@@ -28,7 +28,7 @@
 
 | 專案 | 取用 |
 | --- | --- |
-| Taiizor/labrats | 完成條件不告訴受試者；把測試造成的問題分開；先說成本 |
+| Taiizor/labrats | 完成條件不告訴受試者；人物的限制由工具執行；把測試造成的問題分開；先說成本；附一個有缺陷的示範站 |
 | Kelonwai/claude-skills（testing-with-synthetic-users） | 每輪換角度；乾淨的一輪才算過；環境隔離；提早停就寫未過關 |
 | FellipeVieira2/persona-test | 顧客的顧客；人物檔重複使用；發現的狀態跨輪追蹤 |
 | ChristoKurian/Synthetic-User-Test | 腳本大群與代理深訪分層 |
