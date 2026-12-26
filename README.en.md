@@ -78,7 +78,7 @@ Adding people has a limit. Ten simulated users on the demo site found 13 of the 
 
 ## Cost
 
-Each simulated user is a full agent, so more people cost more. A quick check of the demo site took about 17 minutes and 740,000 tokens in total, as counted by Claude Code. That is a tiny site with three screens. Larger products use more, and the standard and full sizes use several times as much. Head-to-head costs the most: 30 people using two products is 60 runs, or roughly 6 million tokens at the demo site's rate.
+Each simulated user is a full agent, so more people cost more. A quick check of the demo site took about 17 minutes and 740,000 tokens in total, as counted by Claude Code. That is a tiny site with three screens. Larger products use more, and the standard and full sizes use several times as much. Head-to-head costs the most: 30 people using two products is 60 runs, which took about 25 minutes and 24 million tokens on a real site. That count includes cached text being read again; only about 1.3 million were new, so don't compare it directly with the demo figure above.
 
 To see the scale first, add: "Tell me the scale and wait for my OK."
 
@@ -119,7 +119,7 @@ If you only want the obvious bugs, just ask. `sims` is worth the extra when thes
 
 Simulated users are good at finding what is impossible, confusing or broken. They are poor at predicting what people will like or buy. Don't use the scores in marketing, and confirm important decisions with a few real people.
 
-Not verified yet: the full and head-to-head flows on a real product, and hands-on iOS and macOS runs.
+The head-to-head flow has been run once on a real site and its competitor (30 people, 60 runs). Not verified yet: the full flow on a real product, and hands-on iOS and macOS runs.
 
 ## What's inside
 

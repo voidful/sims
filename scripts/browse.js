@@ -19,15 +19,17 @@
      --allow-submit staging.example.com,api.staging.example.com
                          本機以外的網站一律擋下送出（POST 等），只放行這裡列出的網域和它的子網域。
                          連到別的網域時照樣擋。用 POST 讀資料的網站（例如 GraphQL）會因此少掉內容，不算網站壞掉 / submits are blocked except on localhost and the hosts listed here
+     --hide '#cookie-bar' 藏起這些元件（CSS 選擇器）。用在沒有「拒絕」鈕的 Cookie 提示：藏起來等於不同意，報告要寫明 / hide elements, e.g. a cookie bar with no "reject"
      --show              開出看得到的視窗，讓真人自己登入 / visible window, so a person can sign in
      --login-from U0     沿用 U0 的登入狀態（cookie 和 localStorage）/ reuse U0's sign-in
    動作 / actions（可以一次串好幾個，最後給一張截圖）
      tap X Y｜tapon 確認訂位（點畫面上寫著這幾個字的東西）｜taptwice X Y 100（隔 100 毫秒連點兩下）
      type 文字｜key Enter、Tab、Shift+Tab、Escape、ArrowDown…｜scroll 400｜back｜reload
      wait 毫秒｜look｜offline on|off｜paste 文字｜accept、dismiss（回答對話框）｜closetab
+     pick 臺中市         下拉選單：先點它（或 Tab 過去），會列出選項，再選一個 / choose from a focused dropdown
      ime ㄏㄨˊ 湖        用輸入法打字：組字、按 Enter 選字、送出「湖」
 
-   看不到的：日期和下拉選單彈出來的清單不會出現在截圖裡，用鍵盤填（type、方向鍵）再看欄位的值。
+   看不到的：日期欄彈出來的月曆不會出現在截圖裡，用鍵盤填（type）再看欄位的值。下拉選單改用文字列出選項，用 pick 選。
    Mac 上日期欄的 mm/dd/yyyy 跟著電腦的語言走，--lang 改不了，不算網站的問題。
    需要 Node 18 以上和 Chrome／Chromium／Edge，不用裝套件。找不到瀏覽器時設定 CHROME=執行檔路徑。 */
 const { spawn } = require('child_process');
@@ -37,8 +39,8 @@ const DEVICES = { 'phone-tiny': [320, 568, 1], 'phone-small': [375, 667, 1], pho
 const KEYS = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Space: 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
 const PUNCTUATION = { ';': 186, '=': 187, ',': 188, '-': 189, '.': 190, '/': 191, '`': 192, '[': 219, '\\': 220, ']': 221, "'": 222 };
 const MODIFIERS = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Shift: 8 };
-const ARGS = { tap: 2, tapon: 1, taptwice: 3, type: 1, key: 1, scroll: 1, back: 0, reload: 0, wait: 1, look: 0, offline: 1, paste: 1, accept: 0, dismiss: 0, closetab: 0, ime: 2 };
-const FLAGS = { device: 1, size: 1, touch: 0, only: 1, zoom: 1, dark: 0, cvd: 1, jitter: 1, net: 1, patience: 1, tz: 1, lang: 1, shots: 1, 'allow-submit': 1, show: 0, 'login-from': 1 };
+const ARGS = { tap: 2, tapon: 1, taptwice: 3, type: 1, key: 1, scroll: 1, back: 0, reload: 0, wait: 1, look: 0, offline: 1, paste: 1, accept: 0, dismiss: 0, closetab: 0, ime: 2, pick: 1 };
+const FLAGS = { device: 1, size: 1, touch: 0, only: 1, zoom: 1, dark: 0, cvd: 1, jitter: 1, net: 1, patience: 1, tz: 1, lang: 1, shots: 1, 'allow-submit': 1, hide: 1, show: 0, 'login-from': 1 };
 const HOME = path.join(os.tmpdir(), 'sims-browse');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const die = msg => { console.error('錯誤：' + msg); process.exit(1); };
@@ -119,6 +121,7 @@ async function serve(o) {
       on('Emulation.setDeviceMetricsOverride', { width: Math.round(o.w / o.zoom), height: Math.round(o.h / o.zoom), deviceScaleFactor: o.zoom, mobile: o.touch });
       if (o.touch) on('Emulation.setTouchEmulationEnabled', { enabled: true });
       on('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: o.dark ? 'dark' : 'light' }] });
+      if (o.hide) on('Page.addScriptToEvaluateOnNewDocument', { source: `{ const hide = new CSSStyleSheet(); hide.replaceSync(${JSON.stringify(o.hide + ' { display: none !important }')}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, hide]; }` });
       if (o.cvd) on('Emulation.setEmulatedVisionDeficiency', { type: o.cvd });
       if (o.tz) on('Emulation.setTimezoneOverride', { timezoneId: o.tz });
       if (o.lang) {
@@ -203,6 +206,14 @@ async function serve(o) {
     async taptwice(x, y, gap) { await actions.tap(x, y); await sleep(Number(gap) || 0); await actions.tap(x, y); },
     async type(text) { for (const c of text) /[ -~]/.test(c) ? await press(c === ' ' ? 'Space' : c) : await act('Input.insertText', { text: c }); },
     key: press,
+    async pick(text) {
+      const got = await evaluate(`(() => { const e = ${DROPDOWN}; if (!e) return '現在沒有停在下拉選單上，先點它';
+        const all = [...e.options].filter(x => !x.disabled), hit = all.find(x => x.label.trim() === ${JSON.stringify(text)}) || all.find(x => x.label.includes(${JSON.stringify(text)}));
+        if (!hit) return '選單裡沒有「' + ${JSON.stringify(text)} + '」';
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, hit.value);
+        e.blur(); e.focus(); for (const t of ['input', 'change']) e.dispatchEvent(new Event(t, { bubbles: true })); return '選了「' + hit.label.trim() + '」'; })()`);
+      notes.push(got);
+    },
     paste: text => act('Input.insertText', { text }),
     async ime(composing, final) {
       await act('Input.imeSetComposition', { text: composing, selectionStart: composing.length, selectionEnd: composing.length });
@@ -248,11 +259,14 @@ async function serve(o) {
     if (nodes[0]) walk(nodes[0], 0, '');
     return out.join('\n');
   }
+  const DROPDOWN = `(e => { while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e?.tagName === 'SELECT' ? e : null; })(document.activeElement)`;
+  const choices = () => evaluate(`(e => e ? '下拉選單的選項：' + [...e.options].filter(x => !x.disabled).map(x => (x.selected ? '●' : '') + x.label.trim()).join('｜') + '（用 pick 選）' : '')(${DROPDOWN})`);
   const focus = () => evaluate(`(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
     if (!e || e === document.body) return '沒有停在任何東西上';
     return e.tagName.toLowerCase() + '「' + (e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || e.placeholder || '沒有名稱').trim().slice(0, 60) + '」' + ('value' in e && e.value ? ' 內容=「' + e.value + '」' : ''); })()`);
 
   async function perform(argv) {
+    let listed = '';
     const lines = [], banned = o.only ? ['tap', 'tapon', 'taptwice', 'scroll'] : [];
     const steps = [];
     for (let i = 0; i < argv.length;) {
@@ -268,6 +282,7 @@ async function serve(o) {
       await actions[name](...args);
       await sleep(150);
       if (o.only && name === 'key' && !dialog) lines.push(`${args[0]} → ${await focus()}`);
+      if (/^(tap|key)/.test(name) && !dialog) { const list = await choices(); if (list && list !== listed) lines.push(list); listed = list; }
     }
     if (!dialog) await sleep(400);
     lines.push(...notes.splice(0));

@@ -60,6 +60,9 @@ class Browse(unittest.TestCase):
                     return self.reply("<script>document.cookie='sid=42';localStorage.token='abc'</script>in")
                 if self.path == "/me":
                     return self.reply(f"<h1>{self.headers.get('Cookie')} <script>document.write(localStorage.token)</script></h1>")
+                if self.path == "/pick":
+                    return self.reply("""<meta charset=utf-8><body style="margin:0"><select aria-label=縣市 style="width:300px;height:80px" onchange="document.title=this.value;out.innerText='看'+this.value">
+                        <option value="">全臺灣<option value=TPE>臺北市<option value=TXG>臺中市</select><p id=out></p>""")
                 self.reply(PAGE if self.path == "/" else "<meta charset=utf-8><h1>說明頁</h1>")
 
             def do_POST(self):
@@ -158,6 +161,25 @@ class Browse(unittest.TestCase):
         self.open("data:text/html,<body style='height:90vh' onclick=\"if(window.t)alert('gap '+Math.round(performance.now()-t));t=performance.now()\">")
         gap = int(re.search(r"gap (\d+)", self.do("taptwice", 50, 50, 100)).group(1))
         self.assertTrue(90 <= gap <= 200, gap)
+
+    def test_dropdowns_list_their_options_and_can_be_picked(self):
+        port, _ = self.serve()
+        self.open(f"http://localhost:{port}/pick", "--only", "reader")
+        self.assertIn("●全臺灣｜臺北市｜臺中市", self.do("key", "Tab"))
+        out = self.do("pick", "臺中")
+        self.assertIn("選了「臺中市」", out)
+        self.assertIn("看TXG", out)
+        self.assertIn("沒有「臺東」", self.do("pick", "臺東"))
+        cli("close", self.id)
+        self.open(f"http://localhost:{port}/pick")
+        self.assertIn("●全臺灣｜臺北市｜臺中市", self.do("tap", "100", "40"))
+
+    def test_hidden_parts_are_gone_from_every_page(self):
+        port, _ = self.serve()
+        out = self.open(f"http://localhost:{port}/", "--only", "reader", "--hide", "a, h1")
+        self.assertIn("刪除", out)
+        self.assertNotIn("link 「說明」", out)
+        self.assertNotIn("說明頁", self.do("key", "Tab", "key", "Enter"))
 
     def test_zoom_keeps_the_picture_size_and_the_tap_position(self):
         self.open(SITE, "--size", "640x1136", "--zoom", "2")
