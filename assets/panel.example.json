@@ -1,0 +1,27 @@
+{
+  "product": "範例：錄音轉文字 App",
+  "seed": 20261226,
+  "size": 200,
+  "axes": {
+    "device": {"iPhone SE": 1, "iPhone 17 Pro": 4, "iPhone Pro Max": 2, "iPad 直放": 1, "iPad 橫放": 1, "MacBook 半個視窗": 2, "外接大螢幕": 1},
+    "scene": {"通勤單手": 3, "安靜坐著": 3, "很暗": 1, "太陽底下": 1, "很吵": 1, "一直被打斷": 2, "網路時有時無": 2},
+    "market": {"台灣": 5, "香港": 1, "日本": 2, "美國": 2, "德國": 1, "沙烏地阿拉伯": 1},
+    "learning": {"先看說明再動手": 1, "邊按邊學": 1, "只用會的功能": 1},
+    "confidence": {"出錯怪自己": 1, "會多試幾次": 2, "出錯怪產品": 1},
+    "access": {"一般": 14, "特大字": 2, "螢幕閱讀器": 1, "只用鍵盤": 1, "分不清紅綠": 1, "手抖": 1},
+    "appearance": {"淺色": 1, "深色": 1},
+    "coming_from": {"系統內建 App": 3, "競品甲": 2, "競品乙": 2, "紙筆或土法煉鋼": 1, "第一次用這類產品": 2}
+  },
+  "device_groups": {
+    "touch": ["iPhone SE", "iPhone 17 Pro", "iPhone Pro Max", "iPad 直放", "iPad 橫放"],
+    "pointer": ["MacBook 半個視窗", "外接大螢幕"]
+  },
+  "goals": [
+    {"id": "record_export", "say": "把等一下的會議錄下來，會後把文字寄給同事", "done_when": "匯出的檔案含有剛才說的話", "budget": 6, "weight": 3},
+    {"id": "find_sentence", "say": "上禮拜有人提過預算，把那句話找出來", "done_when": "畫面停在那句話，而且聽得到那一段", "budget": 3, "weight": 2},
+    {"id": "undo_delete", "say": "剛剛手滑刪掉一段錄音，救回來", "done_when": "錄音回到清單而且能播", "budget": 3, "weight": 1}
+  ],
+  "exclude": [{"access": ["只用鍵盤"], "device": ["iPhone SE", "iPhone 17 Pro", "iPhone Pro Max", "iPad 直放", "iPad 橫放"]}],
+  "needs": {"不閃退": 48, "沒有訂閱陷阱": 71, "不用登入": 65, "能匯出": 42, "誤刪能救回": 29, "能搜尋": 24, "離線可用": 20},
+  "needs_per_person": 4
+}
