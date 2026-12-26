@@ -18,7 +18,7 @@
      --shots 資料夾       截圖放哪，預設 sims/shots/<代號>
      --allow-submit staging.example.com,api.staging.example.com
                          本機以外的網站一律擋下送出（POST 等），只放行這裡列出的網域和它的子網域。
-                         連到別的網域時照樣擋 / submits are blocked except on localhost and the hosts listed here
+                         連到別的網域時照樣擋。用 POST 讀資料的網站（例如 GraphQL）會因此少掉內容，不算網站壞掉 / submits are blocked except on localhost and the hosts listed here
      --show              開出看得到的視窗，讓真人自己登入 / visible window, so a person can sign in
      --login-from U0     沿用 U0 的登入狀態（cookie 和 localStorage）/ reuse U0's sign-in
    動作 / actions（可以一次串好幾個，最後給一張截圖）

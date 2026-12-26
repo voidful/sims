@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -175,15 +176,13 @@ class Browse(unittest.TestCase):
         fake = pathlib.Path(self.dir) / "chrome"
         fake.write_text("#!/bin/sh\nexit 3\n")
         fake.chmod(0o755)
-        home = pathlib.Path(tempfile.gettempdir()) / "sims-browse"
-        before = set(home.glob("profile-*"))
         r = subprocess.run(["node", ROOT / "scripts/browse.js", "open", self.id, "about:blank", "--shots", self.dir],
-                           capture_output=True, text=True, timeout=60, env={**os.environ, "CHROME": str(fake)})
+                           capture_output=True, text=True, timeout=60, env={**os.environ, "CHROME": str(fake), "TMPDIR": self.dir})
         self.assertIn("瀏覽器沒有啟動", r.stderr)
-        log = home / f"{self.id}.log"
-        self.addCleanup(log.unlink)
-        self.assertIn("代碼 3", log.read_text(encoding="utf-8"))
-        self.assertEqual(set(home.glob("profile-*")) - before, set())
+        home = pathlib.Path(self.dir) / "sims-browse"
+        self.assertIn("代碼 3", (home / f"{self.id}.log").read_text(encoding="utf-8"))
+        time.sleep(1)
+        self.assertEqual(list(home.glob("profile-*")), [])
 
     def test_wrong_options_are_explained(self):
         for args, expect in [(["x", "--device", "watch"], "phone-small"), (["x", "--fast"], "--fast"), (["x", "--allow-submit", "https://a.b/c"], "只寫網域"), ([], "網址")]:

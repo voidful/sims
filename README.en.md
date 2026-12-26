@@ -72,6 +72,7 @@ To see the scale first, add: "Tell me the scale and wait for my OK."
 - **Anything not on your own machine counts as live.** It stops before submitting, so no real orders, comments or payments, and the bundled browser blocks submits as well. If you say a host is a test site, it allows submits to that host only. A link from staging to your live site is still blocked there.
 - The cost of that: on a live site, nothing after the submit button gets checked. The report says so. Use a test site for that part.
 - Two things it can't block: data sent over WebSockets, and sites where opening a plain link changes data. If you aren't sure, ask Claude to check your code for both before it starts.
+- It can also block too much. Some sites load data with POST requests (GraphQL, for example), so parts of a live page may stay empty. Use a test site for those.
 - If the site needs a login, it opens a browser window where you sign in yourself. Never paste a password into the chat.
 - It reads the relevant files in your project, which go to Claude just as in any Claude Code session. It tells you before reading support emails or surveys with personal data. The skill has no server and collects nothing.
 - It can start by itself when you talk about user experience or quality checks. To start it only by typing `/sims`, add `disable-model-invocation: true` under `name:` in `SKILL.md`.
