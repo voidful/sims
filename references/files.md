@@ -1,6 +1,6 @@
 # 檔案格式
 
-目錄：單獨使用腳本｜`sims/` 裡有什麼｜名單設定 `panel.config.json`｜評分標準 `rubric.json`｜測試結果 `results.jsonl`｜怎麼判定勝負
+目錄：單獨使用腳本｜`sims/` 裡有什麼｜名單設定 `panel.config.json`｜評分標準 `rubric.json`｜測試結果 `results.jsonl`｜找到的問題 `findings.jsonl`｜怎麼判定勝負
 
 自己寫檔、改設定或看不懂輸出時才讀。三個檔都是 JSON：不能有註解，最後一項後面不能有逗號。
 
@@ -13,7 +13,8 @@ node scripts/browse.js open U1 http://localhost:3000 --only keyboard   # 開一�
 node scripts/browse.js U1 key Tab key Enter
 node scripts/browse.js close U1
 
-python3 scripts/make_panel.py assets/panel.example.json -o panel.json --deep 8    # 抽 200 人，其中 8 位深訪
+python3 scripts/make_panel.py assets/panel.example.json -o panel.json --deep 12   # 抽到搭配齊全為止，標出 12 位適合深訪的
+python3 scripts/howmany.py compare                                                # 比輸贏要幾位
 python3 scripts/score.py freeze assets/rubric.default.json panel.json             # 鎖定標準和名單
 python3 scripts/score.py run assets/rubric.default.json panel.json results.jsonl --ours 新版
 python3 -m unittest discover -s tests                                             # 測試；沒有 Chrome 會跳過瀏覽器那組
@@ -29,9 +30,10 @@ python3 -m unittest discover -s tests                                           
 | `personas.md` | 每次 | 人物，下次沿用 |
 | `shots/日期/` | 每次 | 報告用到的截圖 |
 | `scripts/` | 每次 | 重現問題的腳本，改版後直接重跑。可以用 `browse.js` 的指令串成一支 shell 檔；用 `tapon 確認訂位` 而不是座標，版面改了也還能跑 |
-| `panel.config.json`、`panel.json` | 完整規模 | 抽人的設定和名單 |
-| `rubric.json`、`rubric.json.lock` | 完整規模 | 評分標準和鎖定紀錄 |
-| `results.jsonl` | 完整規模 | 每人每款產品一筆結果 |
+| `findings.jsonl` | 標準以上 | 每人找到哪些問題，用來判斷還要不要加人 |
+| `panel.config.json`、`panel.json` | 完整、比輸贏 | 抽人的設定和名單 |
+| `rubric.json`、`rubric.json.lock` | 完整、比輸贏 | 評分標準和鎖定紀錄 |
+| `results.jsonl` | 完整、比輸贏 | 每人每款產品一筆結果 |
 
 瀏覽器設定檔、下載檔、錄影這些大檔放系統暫存區，不放這裡。不要替使用者 commit；要不要進版本控制由他決定。
 
@@ -42,8 +44,9 @@ python3 -m unittest discover -s tests                                           
 | 欄位 | 意思 |
 | --- | --- |
 | `product` | 產品名稱，只用來顯示 |
-| `size`、`seed` | 人數；換 `seed` 就換一批人。選項的順序也會影響抽到誰，之後別重排 |
-| `axes` | 每個軸底下是 `選項: 權重`。權重 3 的人數大約是權重 1 的三倍，每個選項至少一人 |
+| `size` | 不寫就自動算：抽到任兩個條件的搭配都出現過，這時不看權重，只排除權重 0 的。寫了就照這個人數、依權重分配 |
+| `seed` | 換號碼就換一批人。選項的順序也會影響抽到誰，之後別重排 |
+| `axes` | 每個軸底下是 `選項: 權重`。有寫人數時，權重 3 的人數大約是權重 1 的三倍，每個選項至少一人 |
 | `axes.device`、`axes.appearance` | 這兩個名字有特別作用：重測時 `--lap` 會換設備，第 2 輪起偶數輪會深淺對調 |
 | `device_groups` | 可以互換的設備放同一組，例如手機一組、桌機一組。不寫就全部可以互換 |
 | `goals` | 使用者要做的事。`say` 是他會說的話，`done_when` 是完成條件（不告訴他），`weight` 是多少人做這件事 |
@@ -85,19 +88,34 @@ python3 -m unittest discover -s tests                                           
 | --- | --- | --- |
 | `product`、`person` | 是 | 產品名稱；名單裡的編號 |
 | `done` | 是 | `true` 或 `false`。照完成條件判斷，不是他自己覺得 |
-| `evidence` | 是 | `operated` 真的操作過；`public` 只看公開資料；`estimated` 自己推估。不確定就選比較弱的 |
+| `evidence` | 是 | `operated` 獨立的代理真的操作過；`scripted` 固定腳本跑的；`public` 只看公開資料；`estimated` 自己推估。不確定就選比較弱的 |
 | `needs` | 建議 | 這個人在意的每一項：做到 1、做到一半 0.5、沒做到 0。沒寫的算沒做到 |
 | `steps` | 否 | 走了幾步。沒辦法數就填 `null`，不扣分 |
 | `flags` | 否 | 遇到的阻礙，只能用 `rubric.json` 的 `flag_cost` 裡有的名字 |
 | `note` | 否 | 沒做完時寫卡在哪裡，會出現在報告 |
 
+## 找到的問題 `findings.jsonl`
+
+一行一位，照上場順序。同一個問題一定要用同一個名字，不然會一直算成新的；沒找到就寫 `[]`。差很多的使用者各用一個檔。
+
+```json
+{"person": "U1", "found": ["送出鍵被蓋住", "手機提示是美國格式"]}
+```
+
 ## 怎麼判定勝負
 
-同一位使用者兩款都用過才比。先比有沒有做完，都做完才比分數。
+同一位使用者兩款都用過才比。先比有沒有做完，都做完才比分數。平手的人不算，只看分出高下的人裡，我們贏的比例是不是高到不像碰巧（精確的雙尾符號檢定，和 McNemar 精確檢定同一種算法）。一次比好幾款會用 Holm 法校正。
 
-- 分出高下的人不到 10 位：**樣本不足**。超過一半平手：**多半平手**。
-- 勝率 95% 區間整段在 50% 以上：**勝出**；整段在 50% 以下：**落後**；跨過 50%：**分不出勝負**。
-- 分數較高但做完的人比較少：**不算勝出**。
-- 任何一方不是全部實際操作過：判定前面加「推估」。
+| 判定 | 意思 |
+| --- | --- |
+| 顯著勝出、顯著落後 | p < 0.05。後面若寫「但 14/20 人沒差別」，表示差距是真的，但多數人感覺不到 |
+| 沒有顯著差異 | 這個人數測不出來，不代表一樣好 |
+| 多半平手 | 超過一半的人沒差別，也不顯著 |
+| 樣本不足 | 分出高下的人太少，全贏也不會顯著。只和一款比時，至少要 6 位分出高下 |
+| 不算勝出 | 分數顯著較高，但做完的人比較少 |
+| 還沒測完，先不判 | 名單上有人還沒兩款都用過。中途偷看、看到贏就停，會把碰巧當成真的 |
+| 看起來較好、看起來較差 | 有一方只看公開資料、是推估，或是固定腳本跑的，不做檢定 |
 
-「勝出」只代表這批模擬使用者、這幾件事、這把尺。看表格下面那句「比較強的／比較弱的」，那才是能拿來改產品的資訊。
+腳本不做檢定，因為同一支腳本再跑一百次也是同一個結果，不是一百份證據。
+
+「顯著勝出」只代表這批模擬使用者、這幾件事、這把尺。看表格下面那句「比較強的／比較弱的」，那才是能拿來改產品的資訊。

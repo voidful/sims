@@ -1,12 +1,16 @@
 """python3 -m unittest discover -s tests"""
+import itertools
 import json
 import pathlib
+import random
 import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import howmany  # noqa: E402
 
 
 def call(script, *args):
@@ -47,12 +51,24 @@ class Panel(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertNotEqual(a["people"], c["people"])
 
-    def test_every_option_is_represented(self):
+    def test_without_a_size_every_possible_pair_appears_once(self):
         cfg = self.example()
         people = self.make(cfg)["people"]
+        self.assertLess(len(people), 80)
+        columns = {**cfg["axes"], "goal": [g["id"] for g in cfg["goals"]]}
+        for a, b in itertools.combinations(columns, 2):
+            missing = {(x, y) for x in columns[a] for y in columns[b]} - {(p[a], p[b]) for p in people}
+            for x, y in missing:  # 只有規則排除的可以缺
+                self.assertIn("只用鍵盤", (x, y))
+                self.assertTrue(any(v.startswith("iP") for v in (x, y)), (a, x, b, y))
+
+    def test_given_size_follows_the_weights(self):
+        cfg = self.example()
+        people = self.make(cfg, "--size", "200")["people"]
         self.assertEqual(len(people), 200)
         for axis, options in cfg["axes"].items():
             self.assertEqual({p[axis] for p in people}, set(options), axis)
+        self.assertGreater(sum(p["access"] == "一般" for p in people), 100)
 
     def test_impossible_combinations_never_appear_even_after_a_lap(self):
         for lap in ("0", "1", "2", "3"):
@@ -68,6 +84,7 @@ class Panel(unittest.TestCase):
         r = self.draw({**self.small, "exclude": [{"device": ["手機", "手錶", "桌機"]}]}, "--size", "10")
         self.assertEqual(r.returncode, 1)
         self.assertIn("警告", r.stderr)
+        self.refused({**self.small, "exclude": [{"device": ["手機", "手錶", "桌機"]}]}, "互相矛盾")
 
     def test_lap_moves_devices_flips_looks_keeps_goals(self):
         before = self.make(self.small, "--size", "40")["people"]
@@ -142,6 +159,12 @@ class Score(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return next(x for x in r.stdout.splitlines() if x.startswith("| 對手 |") and "勝率" not in x)
 
+    def few(self, n):
+        """另外鎖一份 n 人的名單。"""
+        self.write_panel(n)
+        self.panel = self.panel.rename(self.dir / f"p{n}.json")
+        self.assertEqual(self.freeze().returncode, 0)
+
     def test_refuses_without_a_lock(self):
         other = self.dir / "other.json"
         other.write_text(self.rubric.read_text(encoding="utf-8"), encoding="utf-8")
@@ -189,29 +212,48 @@ class Score(unittest.TestCase):
         self.assertIn("| 平均分數 | 0.0 |", out)
 
     def test_not_finishing_never_beats_finishing(self):
-        self.assertIn("| 落後 |", self.verdict(self.rows("我們", done=False), self.rows("對手", need=0)))
+        self.assertIn("| 顯著落後 |", self.verdict(self.rows("我們", done=False), self.rows("對手", need=0)))
 
-    def test_win_needs_operated_evidence_and_enough_people(self):
-        self.assertIn("| 勝出 |", self.verdict(self.rows("我們"), self.rows("對手", need=0)))
-        self.assertIn("推估勝出（對手不是全部實際操作過）", self.verdict(self.rows("我們"), self.rows("對手", need=0, evidence="public")))
-        self.assertIn("樣本不足", self.verdict(self.rows("我們", 4), self.rows("對手", 4, need=0)))
-        self.assertIn("多半平手", self.verdict(self.rows("我們"), self.rows("對手", 5, need=0) + self.rows("對手")[5:]))
+    def test_significance_needs_enough_people_who_differ(self):
+        self.assertIn("| <0.001 | 顯著勝出 |", self.verdict(self.rows("我們"), self.rows("對手", need=0)))
+        self.assertIn("| 0.062 | 多半平手（15/20） |", self.verdict(self.rows("我們"), self.rows("對手", 5, need=0) + self.rows("對手")[5:]))
+        self.assertIn("| 0.031 | 顯著勝出，但 14/20 人沒差別 |", self.verdict(self.rows("我們"), self.rows("對手", 6, need=0) + self.rows("對手")[6:]))
+        self.few(5)
+        self.assertIn("| 0.062 | 樣本不足", self.verdict(self.rows("我們", 5), self.rows("對手", 5, need=0)))
+        self.few(6)
+        self.assertIn("| 0.031 | 顯著勝出 |", self.verdict(self.rows("我們", 6), self.rows("對手", 6, need=0)))
+
+    def test_no_verdict_before_everyone_is_done(self):
+        self.assertIn("| — | 還沒測完，先不判（19/20", self.verdict(self.rows("我們"), self.rows("對手", 19, need=0)))
+
+    def test_only_real_use_is_tested_for_significance(self):
+        self.assertIn("| — | 看起來較好（對手不是全部實際操作過，不做檢定） |", self.verdict(self.rows("我們"), self.rows("對手", need=0, evidence="public")))
+        scripted = self.verdict(self.rows("我們", evidence="scripted"), self.rows("對手", need=0, evidence="scripted"))
+        self.assertIn("| — | 看起來較好（固定腳本跑的", scripted)
+
+    def test_several_rivals_are_corrected_together(self):
+        self.few(6)
+        rows = self.rows("我們", 6) + self.rows("甲", 6, need=0) + self.rows("乙", 6)
+        out = self.run_score(rows).stdout
+        self.assertIn("| 0.062 | 樣本不足", out)  # 單獨比是 0.031，兩款一起比就不顯著
+        self.assertIn("一次比 2 款，已校正", out)
 
     def test_higher_score_with_fewer_finishers_is_not_a_win(self):
         ours = self.rows("我們", 14) + self.rows("我們", done=False)[14:]
-        theirs = self.rows("對手", need=0)
-        self.assertIn("分不出勝負", self.verdict(ours, theirs))
-        self.write_panel(100)
-        self.panel = self.panel.rename(self.dir / "big.json")
-        self.freeze()
+        self.assertIn("| 0.115 | 沒有顯著差異", self.verdict(ours, self.rows("對手", need=0)))
+        self.few(100)
         ours = self.rows("我們", 80) + self.rows("我們", 100, done=False)[80:]
         self.assertIn("不算勝出", self.verdict(ours, self.rows("對手", 100, need=0)))
+
+    def test_every_locked_panel_must_be_reported(self):
+        self.few(30)
+        self.assertIn("鎖過 2 份名單", self.run_score(self.rows("我們", 30) + self.rows("對手", 30, need=0)).stdout)
 
     def test_evidence_is_always_shown(self):
         self.assertIn("| 根據：推估 | 20 筆 |", self.run_score(self.rows("我們", evidence="estimated")).stdout)
 
     def test_stray_spaces_do_not_split_a_product(self):
-        self.assertIn("| 勝出 |", self.verdict(self.rows("我們 "), self.rows("對手", 10, need=0) + self.rows("對手 ", need=0)[10:]))
+        self.assertIn("| 顯著勝出 |", self.verdict(self.rows("我們 "), self.rows("對手", 10, need=0) + self.rows("對手 ", need=0)[10:]))
 
     def test_typos_and_wrong_types_stop_with_a_line_number(self):
         good = self.rows("我們", 1)[0]
@@ -232,6 +274,57 @@ class Score(unittest.TestCase):
         mine.write_text("我手寫的", encoding="utf-8")
         self.assertIn("已經存在", self.run_score(self.rows("我們"), "-o", mine).stderr)
         self.assertEqual(mine.read_text(encoding="utf-8"), "我手寫的")
+
+
+class HowMany(unittest.TestCase):
+    def test_maths_matches_known_values(self):  # 對照值來自 scipy.stats.binomtest
+        for win, lose, p, low, high in ((5, 0, .0625, .4782, 1), (6, 0, .03125, .5407, 1), (8, 1, .03906, .5175, .9972),
+                                        (12, 3, .03516, .5191, .9567), (20, 7, .01916, .5372, .8889)):
+            self.assertAlmostEqual(howmany.sign_p(win, lose), p, 4)
+            self.assertAlmostEqual(howmany.sign_p(lose, win), p, 4)
+            for got, want in zip(howmany.interval(win, lose), (low, high)):
+                self.assertAlmostEqual(got, want, 4)
+        self.assertEqual(howmany.sign_p(0, 0), 1)
+        self.assertEqual([round(p, 4) for p in howmany.holm([.01, .04, .03])], [.03, .06, .06])
+
+    def test_planned_size_really_finds_the_gap_and_rarely_a_false_one(self):
+        n, rng = howmany.pairs_needed(.5, .1), random.Random(1)
+
+        def rate(better, worse, runs=4000):
+            hits = 0
+            for _ in range(runs):
+                x = [rng.random() for _ in range(n)]
+                hits += howmany.sign_p(sum(v < better for v in x), sum(better <= v < better + worse for v in x)) < .05
+            return hits / runs
+        self.assertEqual(n, 30)
+        self.assertGreater(rate(.5, .1), .78)
+        self.assertLess(rate(.3, .3), .06)
+
+    def test_more_rivals_or_smaller_gaps_need_more_people(self):
+        need = howmany.pairs_needed
+        self.assertLess(need(.5, .1), need(.5, .1, 3))
+        self.assertLess(need(.5, .1), need(.4, .1))
+        self.assertIsNone(need(.12, .1))
+
+    def enough(self, *found):
+        path = pathlib.Path(tempfile.mkdtemp()) / "f.jsonl"
+        path.write_text("\n".join(json.dumps({"person": f"U{i}", "found": f}) for i, f in enumerate(found, 1)), encoding="utf-8")
+        return call("howmany.py", "enough", path)
+
+    def test_stop_only_when_the_last_two_bring_almost_nothing(self):
+        first = [["a", "b"], ["b", "c"], ["c"], ["d"]]
+        self.assertIn("再補 2 位", self.enough(*first).stdout)
+        self.assertIn("可以停", self.enough(*first, ["a"], ["d", "b"]).stdout)
+        self.assertIn("再加 2 位", self.enough(*first, ["a"], ["new"]).stdout)
+        self.assertIn("可以停", self.enough(*first, ["a"], ["new"], ["a"], ["new"]).stdout)
+
+    def test_bad_input_is_explained(self):
+        for r, expect in ((self.enough("送出鍵"), "第 1 行"), (call("howmany.py", "compare", "--better", "50"), "一起給"),
+                          (call("howmany.py", "compare", "--better", "10", "--worse", "50"), "大於"),
+                          (call("howmany.py", "compare", "--better", "12", "--worse", "10"), "真人")):
+            self.assertNotEqual(r.returncode, 0)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertIn(expect, r.stderr)
 
 
 if __name__ == "__main__":

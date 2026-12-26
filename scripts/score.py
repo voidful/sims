@@ -10,14 +10,14 @@ results.jsonl 每行一筆，一位使用者用一款產品：
    "flags": ["small_target"], "evidence": "operated", "note": "卡在哪裡"}
 每個欄位怎麼填，見 references/files.md。只用標準函式庫。
 """
-import argparse, collections, datetime, hashlib, json, math, os, statistics, sys
+import argparse, collections, datetime, hashlib, json, os, statistics, sys
 
 sys.dont_write_bytecode = True
 from common import die, load, number, parse, read, save
+from howmany import ALPHA, holm, interval, sign_p
 
 LEVELS = ["非常滿意", "滿意", "普通", "不滿意"]
-EVIDENCE = {"operated": "實際操作", "public": "看公開資料", "estimated": "推估"}
-ENOUGH = 10  # 分出高下的人少於這個數，不下結論
+EVIDENCE = {"operated": "實際操作", "scripted": "固定腳本", "public": "看公開資料", "estimated": "推估"}
 
 
 def digest(data):
@@ -53,14 +53,6 @@ def freeze(a):
             die(f"{name} 在 {old['at']} 鎖定後改過。換一批人請另存新檔名，例如 panel-seed2.json。")
     save(path, json.dumps(lock, ensure_ascii=False, indent=1) + "\n", force=True)
     print(f"已鎖定標準 {a.rubric}（{lock['rubric']}）和名單 {'、'.join(lock['panels'])}")
-
-
-def wilson(win, n, z=1.96):
-    if n == 0:
-        return 0.0, 1.0
-    p = win / n
-    mid, half = p + z * z / (2 * n), z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return (mid - half) / (1 + z * z / n), (mid + half) / (1 + z * z / n)
 
 
 def grade(row, person, budget, r):
@@ -119,28 +111,18 @@ def read_rows(path, people, known_needs, flag_cost):
         yield at, row
 
 
-def compare(ours, theirs, name, r):
-    """先比有沒有做完，再比分數。回傳判定和一段說清楚差在哪的話。"""
+def compare(ours, theirs, name, r, size):
+    """同一個人兩款都用過才比：先比有沒有做完，再比分數。"""
     both = [k for k in ours if k in theirs]
     diff = []
     for k in both:
         a, b = ours[k], theirs[k]
         diff.append(100 * (a[3]["done"] - b[3]["done"]) or a[0] - b[0])
     win, lose = sum(d > r["tie"] for d in diff), sum(d < -r["tie"] for d in diff)
-    tie = len(both) - win - lose
-    lo, hi = wilson(win, win + lose)
     done = [sum(t[k][3]["done"] for k in both) for t in (ours, theirs)]
-    if win + lose < ENOUGH:
-        call = f"樣本不足（只有 {win + lose} 人分出高下）" if len(both) < 2 * ENOUGH or not tie else f"多半平手（{tie}/{len(both)}）"
-    elif tie > len(both) / 2:
-        call = f"多半平手（{tie}/{len(both)}）"
-    elif lo > 0.5:
-        call = "勝出" if done[0] >= done[1] else "不算勝出：分數較高，但做完的人比較少"
-    else:
-        call = "落後" if hi < 0.5 else "分不出勝負"
-    weak = [label for label, t in (("我們", ours), (name, theirs)) if any(t[k][3]["evidence"] != "operated" for k in both)]
-    if weak:
-        call = f"{'推估' if call in ('勝出', '落後') else ''}{call}（{'、'.join(weak)}不是全部實際操作過）"
+    kinds = [(label, {t[k][3]["evidence"] for k in both}) for label, t in (("我們", ours), (name, theirs))]
+    guessed = [label for label, kind in kinds if kind & {"public", "estimated"}]
+    why = f"{'、'.join(guessed)}不是全部實際操作過" if guessed else "固定腳本跑的，人數再多也是同一個結果" if any("scripted" in kind for _, kind in kinds) else ""
     gap = collections.Counter()
     for k in both:
         for need in ours[k][2]:
@@ -157,8 +139,28 @@ def compare(ours, theirs, name, r):
         said.append(f"步數中位數 {mine:g} 比 {other:g}")
     said.append("我們比較強的需求：" + ("、".join(up) or "沒有"))
     said.append("比較弱的：" + ("、".join(down) or "沒有"))
-    rate = f"{win / (win + lose):.0%}" if win + lose else "—"
-    return f"| {name} | {win} | {lose} | {tie} | {rate} | {lo:.0%}–{hi:.0%} | {call} |", f"- 和{name}比：" + "；".join(said) + "。"
+    return {"name": name, "win": win, "lose": lose, "both": len(both), "size": size, "why": why,
+            "fewer_done": done[0] < done[1], "said": f"- 和{name}比：" + "；".join(said) + "。"}
+
+
+def verdict(c, p, rivals):
+    """判定只有在人數照計畫測完、而且兩邊都真的操作過時才做檢定。"""
+    win, lose, both = c["win"], c["lose"], c["both"]
+    tie = both - win - lose
+    if c["why"]:
+        return f"{'看起來較好' if win > lose else '看起來較差' if win < lose else '看不出差別'}（{c['why']}，不做檢定）"
+    if both < c["size"]:
+        return f"還沒測完，先不判（{both}/{c['size']} 人兩款都用過）"
+    most = f"，但 {tie}/{both} 人沒差別" if tie > both / 2 else ""
+    if p < ALPHA:
+        if win < lose:
+            return "顯著落後" + most
+        return "不算勝出：分數較高，但做完的人比較少" if c["fewer_done"] else "顯著勝出" + most
+    if most:
+        return f"多半平手（{tie}/{both}）"
+    if sign_p(win + lose, 0) * rivals >= ALPHA:
+        return f"樣本不足（只有 {win + lose} 人分出高下，全贏也不會顯著）"
+    return "沒有顯著差異（不代表一樣好）"
 
 
 def run(a):
@@ -205,9 +207,23 @@ def run(a):
         line(f"根據：{label}", lambda t: f"{sum(v[3]['evidence'] == key for v in t.values())} 筆")
 
     if len(names) > 1:
-        rows = [compare(table[ours], table[n], n, r) for n in names[1:]]
-        out += ["", "| 對手 | 勝 | 負 | 平 | 勝率（不計平手） | 95% 區間 | 判定 |", "| --- | ---: | ---: | ---: | ---: | --- | --- |"]
-        out += [x for x, _ in rows] + [""] + [y for _, y in rows]
+        rows = [compare(table[ours], table[n], n, r, len(people)) for n in names[1:]]
+        tested = [c for c in rows if not c["why"]]
+        fixed = holm([sign_p(c["win"], c["lose"]) if c["both"] == c["size"] else 1.0 for c in tested])
+        ps = {c["name"]: p for c, p in zip(tested, fixed)}
+        out += ["", "| 對手 | 勝 | 負 | 平 | 勝率（不計平手） | 95% 區間 | p 值 | 判定 |", "| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |"]
+        for c in rows:
+            win, lose, p = c["win"], c["lose"], ps.get(c["name"], 1.0)
+            ready = not c["why"] and c["both"] == c["size"]
+            low, high = interval(win, lose)
+            out.append(f"| {c['name']} | {win} | {lose} | {c['both'] - win - lose} | {f'{win / (win + lose):.0%}' if win + lose else '—'} | "
+                       f"{f'{low:.0%}–{high:.0%}' if ready and win + lose else '—'} | {('<0.001' if p < 0.001 else f'{p:.3f}') if ready else '—'} | {verdict(c, p, len(tested))} |")
+        if tested:
+            out += ["", "p 值來自同一人用兩款的配對檢定（精確、雙尾），小於 0.05 才說顯著" + (f"；一次比 {len(tested)} 款，已校正" if len(tested) > 1 else "") +
+                    "。顯著只代表這批模擬使用者：同一個模型扮的人比真人像彼此，不能推論到真正的使用者。"]
+            if len(lock["panels"]) > 1:
+                out += ["", f"這把標準鎖過 {len(lock['panels'])} 份名單。每一份的結果都要列出來，只挑顯著的那份會騙人。"]
+        out += [""] + [c["said"] for c in rows]
 
     unmet, flags, stuck = collections.Counter(), collections.Counter(), []
     for k, (_, level, got, row) in table[ours].items():

@@ -1,6 +1,6 @@
 ---
 name: sims
-description: 用一群模擬使用者，從不同身分、設備、場景、文化背景與品質角度實際操作產品，和競品做同一件事來對照，找出問題、修正、再換一批人重測。Simulated-user panel for product quality - personas actually operate the web, iOS, macOS, CLI, game or AI product, compare it with competitors on the same tasks, and return evidence-backed findings. Use whenever the user says 模擬使用者, 模擬200種使用者, 不同使用者／不同角度檢驗, 對比競品／競爭對手, 讓使用者都滿意, 使用者體驗好不好, 上架前檢查品質, 不同文化／不同國家的人會怎麼用, or asks for persona testing, synthetic users, usability check, first-time-user test, competitive UX comparison, cross-cultural review, or "what would real users think" - even if they never say persona. Not for writing unit tests, analysing real interview or survey data, or reviewing papers.
+description: 用一群模擬使用者，從不同身分、設備、場景、文化背景與品質角度實際操作產品，和競品做同一件事來對照，找出問題、修正、再換一批人重測。Simulated-user panel for product quality - personas actually operate the web, iOS, macOS, CLI, game or AI product, compare it with competitors on the same tasks, and return evidence-backed findings. Use whenever the user says 模擬使用者, 模擬200種使用者, 不同使用者／不同角度檢驗, 對比競品／競爭對手, 讓使用者都滿意, 使用者體驗好不好, 上架前檢查品質, 不同文化／不同國家的人會怎麼用, 要找幾個人測, 新版有沒有顯著比較好, or asks for persona testing, synthetic users, usability check, first-time-user test, competitive UX comparison, cross-cultural review, or "what would real users think" - even if they never say persona. Not for writing unit tests, analysing real interview or survey data, or reviewing papers.
 ---
 
 # Sims：模擬使用者評審團
@@ -12,7 +12,7 @@ description: 用一群模擬使用者，從不同身分、設備、場景、文�
 這幾點決定了後面每一步為什麼這樣做。
 
 - **意見不值錢，行為才算數。** 語言模型扮的人偏客氣、愛稱讚，也猜不準真人會點哪裡。所以每個結論都要來自「實際操作後畫面發生了什麼」，不是「身為長輩我覺得很好用」。
-- **200 人的價值在組合，不在 200 份心得。** 模型扮再多人，答案還是擠在同幾種。人數要拿來涵蓋設備 × 場景 × 目的 × 能力的組合，用腳本真的跑；需要判斷力的部分只派少數幾位深訪。
+- **人多不等於準。** 模型扮再多人，答案還是擠在同幾種。實測 10 位合起來只找到 22 個瑕疵裡的 13 個，任 5 位平均就找到其中近九成；其餘 9 個（連點、重新整理、貼怪字）加人也不會出現。所以人數照目的算，不湊整數，見下面的「要幾位」。
 - **全員通過不等於品質好。** 實戰中，評審團全數過關後仍漏掉：會當機、介面比例不對、範例圖太醜、暗處功能失效、深色模式看不到字、資料本身就是錯的。評審團只抓得到它有檢查的東西，所以另外要有「只用眼睛看」和「弄壞它」兩關。
 - **自己訂標準、自己修、自己打分，分數一定會上升。** 所以標準要先鎖，新舊版用同一批人，最後換一批沒看過的人。
 - **「修好了」是最容易騙人的一句話。** 改版紀錄、commit 訊息、你自己上一輪的結論，都要重做一次原本的步驟才算數。
@@ -24,13 +24,33 @@ description: 用一群模擬使用者，從不同身分、設備、場景、文�
 | 說法 | 跑法 | 代理上限 |
 | --- | --- | --- |
 | 「看看體驗如何」「快速檢查」，或沒提到模擬使用者 | **快檢**：深訪 5 位、眼睛關、破壞關前四項、一輪，只報告 | 5 |
-| 「檢驗品質」「對比競品」，沒講人數 | **標準**：深訪 8 位、競品 2–4 款、眼睛關、破壞關，只報告 | 15 |
-| 「模擬 200 種使用者」「都要滿意」「上架前」 | **完整**：標準再加 200 人大群、鎖標準計分；使用者有說要改善，才修正後換人重測 | 每輪 15，最多三輪 |
+| 「檢驗品質」「對比競品」，沒講人數 | **標準**：深訪 6 位起、加到沒有新問題為止，競品 2–4 款、眼睛關、破壞關，只報告 | 15 |
+| 「模擬 200 種使用者」「都要滿意」「上架前」 | **完整**：標準再加腳本大群、鎖標準計分；使用者有說要改善，才修正後換人重測 | 每輪 15，最多三輪 |
+| 「證明比競品好」「新版真的比較好嗎」「要顯著」 | **比輸贏**：先算人數，同一批人兩款都用，做檢定 | 先報人數和用量，他同意才跑 |
 | 「我改了一版」「修好了沒」，或 `sims/` 裡已有報告 | **重測**：上次的問題逐條重做、找新弄壞的、新找 2–3 位，只報告 | 4 |
 
-- 代理數量就是成本。實測三個畫面的小網站，一位深訪約 10 萬 tokens，整個快檢約 74 萬；報規模時用這個估，並說是估計。大群用腳本跑，不佔代理。競品那邊不必 8 位全上：**每款競品只派一位最有代表性的人**，做同一件事。
+- 代理數量就是成本。實測三個畫面的小網站，一位深訪約 10 萬 tokens，整個快檢約 74 萬；報規模時用這個估，並說是估計。大群用腳本跑，不佔代理。除非要比輸贏，**每款競品只派一位最有代表性的人**做同一件事：這樣看得出差在哪，但不能說誰贏。
 - 省額度或沒有子代理可用：自己依序扮演，報告註明「不是獨立視角」。看過原始碼之後就別再扮第一次來的人，改用腳本走任務。
 - 使用者說「改善、優化、修好、都要滿意」才動手改產品；只說「檢驗、看看、上架前檢查」就只報告。commit、推送、上架、送審、公開發文，要他明講才做。
+
+### 要幾位
+
+三種目的，三種算法。文獻出處在 [references/sources.md](references/sources.md)。使用者指定了人數就照他的，但說一聲算出來是幾位。
+
+| 目的 | 幾位 | 怎麼知道夠了 |
+| --- | --- | --- |
+| 找問題（深訪） | 6 位起，每次加 2 位，多半 6–12 位 | 最近 2 位帶來的新問題，不超過前 4 位的 5% |
+| 走遍各種情況（腳本大群） | 腳本自己算，範例設定是 56 人 | 任兩個條件的搭配都至少出現一次 |
+| 比輸贏 | 看差多少才值得講。例如五成的人只有我們做得好、一成的人只有對手做得好，要 30 位 | 開跑前定好，跑完才算一次 |
+
+```bash
+python3 "<skill>/scripts/howmany.py" enough sims/findings.jsonl                  # 找問題：可以停了嗎
+python3 "<skill>/scripts/howmany.py" compare --better 50 --worse 10 --rivals 2   # 比輸贏：要幾位
+```
+
+- 差很多的使用者（例如店家和客人、台灣和沙烏地）分開算，每種至少 3 位。只跑快檢就說「5 位找到這些」，不要說「都找到了」。
+- **找問題不談顯著。** 一個人卡住就是真的卡住，重現得了就算數，不需要很多人都卡住才修。
+- **顯著只限這批模擬使用者。** 同一個模型扮的人不是互相獨立的真人，加到幾百位，只會讓一個可能偏掉的答案看起來更肯定。要對真人下結論，找真人測：量化結果大約要 40 位。
 
 ## 開跑前先確認安全
 
@@ -70,13 +90,13 @@ description: 用一群模擬使用者，從不同身分、設備、場景、文�
 - **限制用工具執行，不是用演的。** 只在提示詞寫「你看不到」，他還是會看圖。網頁用內建的 `scripts/browse.js`，每人一個瀏覽器，只能用鍵盤的人點不了，用螢幕閱讀器的人拿不到截圖。要有 Node 18 和 Chrome，不用裝套件；用法看 `node "<skill>/scripts/browse.js" --help`。
 - 刻意放進極端值：最小螢幕、特大字、最暗、最吵、斷網、最多資料、空白帳號。剛好停在邊界上的人會讓問題溜過去。
 - 產品跨語言或跨國，或使用者提到文化，讀 [references/culture.md](references/culture.md)。
-- 完整規模用腳本抽人，同一個 seed 會得到同一批人。設定檔從 `assets/panel.example.json` 改，欄位說明在 [references/files.md](references/files.md)；權重有評論或數據就照數據，沒有就寫明是假設。
+- 完整規模用腳本抽人，同一個 seed 會得到同一批人。不寫人數，腳本就抽到任兩個條件的搭配都出現過；比輸贏時用 `--size` 指定算好的人數，另存一份名單。設定檔從 `assets/panel.example.json` 改，欄位說明在 [references/files.md](references/files.md)；權重有評論或數據就照數據，沒有就寫明是假設。
 
 ```bash
-python3 "<skill>/scripts/make_panel.py" sims/panel.config.json -o sims/panel.json --deep 8
+python3 "<skill>/scripts/make_panel.py" sims/panel.config.json -o sims/panel.json --deep 12
 ```
 
-### 4. 先鎖標準，再開跑（完整）
+### 4. 先鎖標準，再開跑（完整、比輸贏）
 
 複製 `assets/rubric.default.json` 到 `sims/rubric.json`，依產品調整後，和名單一起鎖定：
 
@@ -88,12 +108,13 @@ python3 "<skill>/scripts/score.py" freeze sims/rubric.json sims/panel.json
 
 ### 5. 上場
 
-要改產品的話，先跑**改之前的版本**當基準，沒有基準就看不出進步。四種人各做各的事：
+要改產品的話，先跑**改之前的版本**當基準，沒有基準就看不出進步。各做各的事：
 
-1. **深訪**：每位一個獨立代理，實際操作，不准看原始碼或完成條件。用 personas.md 的提示詞。
-2. **大群**（完整）：用自動化真的點、真的打字，每人做自己那件事。網頁用 Playwright 或 Puppeteer，iOS 用 XCUITest，其他用該平台的測試框架。先用電腦上現有的，要在專案裡加套件先說一聲。結果逐筆寫成 `results.jsonl`，格式見 files.md。
+1. **深訪**：每位一個獨立代理，實際操作，不准看原始碼或完成條件。用 personas.md 的提示詞。標準以上，先上 6 位（有名單就照輸出的「深訪名單」順序，前面的人彼此差最多），把每人找到的問題記進 `sims/findings.jsonl`，跑 `howmany.py enough`，說可以停才停。
+2. **大群**（完整）：用自動化真的點、真的打字，每人做自己那件事。網頁用 Playwright 或 Puppeteer，iOS 用 XCUITest，其他用該平台的測試框架。先用電腦上現有的，要在專案裡加套件先說一聲。結果逐筆寫成 `results.jsonl`，`evidence` 填 `scripted`，格式見 files.md。
 3. **眼睛關**：把每個主要畫面截圖，深色、淺色、最小、最大各一張，真的打開來看。自動檢查量得到對比和字級，量不到醜。快檢只看主要流程的畫面，最小、最大、深色各走一遍就好。標準以上再和競品畫面匿名混排，交給沒參與的代理盲評；派不出代理就自己看，並寫明不是盲評。
 4. **破壞關**：送出鍵連點兩下（隔 0.1 秒和 1 秒各一次，`taptwice`）、重新整理、按上一頁、貼一段含 `<b>` 的字；標準以上再加中途斷網、一大段字、切到背景、放著不動十分鐘、大量資料。
+5. **比輸贏**（使用者要證明時）：名單上每個人、每款產品各開一個新代理，用同一張人物卡和同一句任務，中途不看結果、不加人，放棄的也算。做完沒有由沒參與的人照完成條件判斷。全部跑完才用 `score.py run` 算一次。
 
 環境要隔離：平行的人各用各的瀏覽器設定檔或模擬器，不然會互相污染，長出不存在的 bug。共用的電腦同時跑的模擬器不要超過兩台。
 
@@ -147,7 +168,9 @@ python3 "<skill>/scripts/score.py" freeze sims/rubric.json sims/panel.json
 
 | 做到的事 | 可以說 | 不能說 |
 | --- | --- | --- |
-| 200 個腳本都完成任務 | 200 種情境都做得完 | 200 位使用者都滿意 |
+| 56 個腳本都完成任務 | 56 種情境都做得完 | 56 位使用者都滿意 |
+| 30 位模擬使用者配對比較，p < 0.05 | 在這批模擬使用者裡，我們顯著較好 | 真人顯著比較喜歡我們 |
+| p ≥ 0.05 | 這個人數測不出差別 | 兩款一樣好 |
 | 看了競品商店頁和評論 | 依公開資料，它沒提到這功能 | 我們贏過它 |
 | 分析 2,000 則評論 | 評論最常抱怨的是… | 訪問了 2,000 人 |
 | 模擬器全過 | 模擬器全過，實機沒測 | 可以上架了 |

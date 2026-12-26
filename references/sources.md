@@ -9,6 +9,33 @@
 - Kuric 等，What Would GPT Click（arXiv 2605.18302）：12 組首次點擊測試、3,431 筆真人資料，53% 的任務分布和真人顯著不同；加人物設定或思考鏈沒有明顯改善。https://arxiv.org/abs/2605.18302
 - UXAgent（arXiv 2504.09407）：用大量代理預演易用性測試，定位是真人測試前的試跑。https://arxiv.org/abs/2504.09407
 
+## 要幾個人
+
+找問題：
+- Guest、Namey、Chen 2020，PLOS ONE：前 4 位當底，看最近 2 位帶來的新主題是不是 ≤5%，所以最早第 6 位才能停。背景相近的人，6–7 位聽到大部分主題，11–12 位更穩。`howmany.py enough` 用的就是這條規則。https://doi.org/10.1371/journal.pone.0232076
+- Hennink、Kaiser 2022，Social Science & Medicine：整理 23 篇研究，背景相近、題目窄時 9–17 次訪談飽和；跨國或要深入理解意義時需要更多。https://pubmed.ncbi.nlm.nih.gov/34785096/
+- Hennink、Kaiser、Marconi 2017：9 次訪談聽到所有主題的範圍，16–24 次才理解為什麼。https://pubmed.ncbi.nlm.nih.gov/27670770/
+- Hagaman、Wutich：132 位、四個地點；每個地點 16 次以內找得到當地的主題，跨文化的共同主題要 20–40 次。https://asu.elsevierpure.com/en/publications/how-many-interviews-are-enough-to-identify-metathemes-in-multisit
+- Faulkner 2003：60 位真人做易用性測試，隨機抽 5 位找到 55%–99% 的問題，抽 10 位最差也有 80%，20 位最差 95%。https://pubmed.ncbi.nlm.nih.gov/14587545/
+- NN/g：差很多的使用者分組測，兩組時每組 3–4 位，三組以上每組 3 位。https://www.nngroup.com/articles/why-you-only-need-to-test-with-5-users/
+
+走遍各種情況：
+- Kuhn、Wallace、Gallo 2004，IEEE TSE：軟體故障多半由少數幾個條件湊在一起造成。我們只保證「任兩個條件」都碰過，三個以上條件才會出的錯可能漏掉。https://csrc.nist.gov/pubs/journal/2004/06/software-fault-interactions-and-implications-for-s/final
+
+比輸贏：
+- 同一人用兩款是配對設計，只有分出高下的人提供證據；人少時用精確檢定。配對檢定需要的人數可參考 https://pmc.ncbi.nlm.nih.gov/articles/PMC3898531
+- Simmons、Nelson、Simonsohn 2011，Psychological Science：蒐集和分析資料時太有彈性，會讓碰巧的結果變成「顯著」。所以人數先定、標準先鎖、全部測完才算。https://pubmed.ncbi.nlm.nih.gov/22006061/
+- Hurlbert 1984：重複量同一個東西不算多一份獨立證據。固定腳本不做檢定就是這個原因；套到模擬使用者是我們自己的推論。https://en.wikipedia.org/wiki/Pseudoreplication
+- NN/g：對真人下量化結論，一般情況約 40 位（95% 信心、誤差 ±15%）。https://www.nngroup.com/articles/summary-quant-sample-sizes/
+
+模擬使用者加人的極限：
+- UXCascade（arXiv 2601.15777）：32 個代理、17 個埋好的問題，9 個至少被一個代理找到，另外 8 個沒有任何代理找到。https://arxiv.org/abs/2601.15777
+- Persona Collapse（arXiv 2604.24698）：八個模型扮的人都會擠在一起，多抽幾個人也沒有改善。https://arxiv.org/abs/2604.24698
+- Huang、Wu、Wang（arXiv 2502.17773）：模擬人數要有上限。拿社會意見題測，最好的 GPT-4o 大約只抵 58 位真人；中學數學題，最好的模型約 22 位。都是舊模型。https://arxiv.org/abs/2502.17773
+- 我們自己的資料：示範網站兩次快檢共 10 位模擬使用者、22 個埋好的瑕疵。平均 1 位找到 4.9 個、5 位 11.5 個、10 位 13 個。把這 10 位的順序打亂重算，上面那條停止規則平均在第 7.6 位停，已找到 13 個裡的 12.5 個。只有一個小網站，當作參考。
+
+檢定力、信賴區間的算式和 SciPy 對過，檢定力另外用亂數模擬核對過。
+
 ## 評估方法
 - 認知演練的四個問題：https://en.wikipedia.org/wiki/Cognitive_walkthrough
 - NN/g，Severity Ratings：頻率、影響、是否持續。https://www.nngroup.com/articles/how-to-rate-the-severity-of-usability-problems/

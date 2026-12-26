@@ -1,7 +1,6 @@
 {
   "product": "範例：錄音轉文字 App",
   "seed": 20261226,
-  "size": 200,
   "axes": {
     "device": {"iPhone SE": 1, "iPhone 17 Pro": 4, "iPhone Pro Max": 2, "iPad 直放": 1, "iPad 橫放": 1, "MacBook 半個視窗": 2, "外接大螢幕": 1},
     "scene": {"通勤單手": 3, "安靜坐著": 3, "很暗": 1, "太陽底下": 1, "很吵": 1, "一直被打斷": 2, "網路時有時無": 2},

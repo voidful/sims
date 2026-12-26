@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """從設定檔抽出一批模擬使用者。同一個 seed 永遠得到同一批人。
 
-  python3 make_panel.py panel.config.json -o panel.json            # 抽人
+  python3 make_panel.py panel.config.json -o panel.json            # 人數自動算：任兩個條件的搭配都至少出現一次
+  python3 make_panel.py panel.config.json -o duel.json --size 30   # 指定人數，照權重分配；比輸贏要幾位看 howmany.py
   python3 make_panel.py panel.config.json -o fresh.json --seed 2   # 換一批沒看過的人
   python3 make_panel.py panel.config.json -o lap1.json --lap 1     # 同一批人換設備；第 2 輪再加上深淺對調
   python3 make_panel.py panel.config.json -o panel.json --deep 8   # 另外標出 8 位差異最大的人做深訪
@@ -146,18 +147,61 @@ def build(cfg, n, seed):
             adjusted += 1
     left = sum(clashes(p, rules) for p in people)
 
-    needs = cfg.get("needs", {})
+    return people, adjusted, left
+
+
+def dress(people, cfg, seed):
+    """每人配上在意的事和編號。"""
+    rng, needs = random.Random(f"{seed}-needs"), cfg.get("needs", {})
     k = min(cfg.get("needs_per_person", 4), len(needs))
-    for i, p in enumerate(people):
+    for p in people:
         pool, mine = dict(needs), []
         for _ in range(k):  # 第一個抽到的是他最在意的
             pick = rng.choices(list(pool), weights=list(pool.values()))[0]
             mine.append(pick)
             del pool[pick]
         p["needs"] = mine
-    width = len(str(n))
-    people = [dict(id=f"U{i + 1:0{max(3, width)}d}", **p) for i, p in enumerate(people)]
-    return people, list(axes), adjusted, left
+    width = max(3, len(str(len(people))))
+    return [dict(id=f"U{i + 1:0{width}d}", **p) for i, p in enumerate(people)]
+
+
+def cover(cfg, seed, tries=30):
+    """人數不指定時用。每次補一位能帶來最多新搭配的人，直到任兩個條件的可行搭配都出現過。"""
+    rng, rules = random.Random(seed), build_rules(cfg)
+    columns = {k: [o for o, w in v.items() if w > 0] for k, v in cfg["axes"].items()}
+    columns["goal"] = [g["id"] for g in cfg["goals"] if g.get("weight", 1) > 0]
+    ruled = {a for r in rules for a in r}
+    key = lambda a, x, b, y: (a, x, b, y) if a < b else (b, y, a, x)
+
+    def finish(p, order, left):
+        """把其他條件補滿；補不出合理的人就回傳 None。"""
+        if clashes(p, rules):
+            return None
+        if not order:
+            return p
+        axis, gain = order[0], {}
+        for v in columns[axis]:
+            gain[v] = sum(key(axis, v, b, y) in left for b, y in p.items()) + rng.random()
+        return next((q for v in sorted(gain, key=gain.get, reverse=True) if (q := finish({**p, axis: v}, order[1:], left))), None)
+
+    left = {key(a, x, b, y) for a, b in itertools.combinations(columns, 2) for x in columns[a] for y in columns[b]}
+    people = []
+    while left:
+        best, best_score = None, 0
+        for a, x, b, y in rng.sample(sorted(left), min(tries, len(left))):
+            rest = [c for c in columns if c not in (a, b)]
+            rng.shuffle(rest)
+            p = finish({a: x, b: y}, sorted(rest, key=lambda c: c not in ruled), left)  # 有規則的先決定，矛盾才會早點發現
+            if p is None:
+                left.discard((a, x, b, y))  # 規則排除掉的搭配
+                continue
+            score = sum(key(c, p[c], d, p[d]) in left for c, d in itertools.combinations(p, 2))
+            if score > best_score:
+                best, best_score = p, score
+        if best:
+            people.append({c: best[c] for c in columns})
+            left -= {key(c, best[c], d, best[d]) for c, d in itertools.combinations(best, 2)}
+    return people
 
 
 def lap(people, cfg, turn):
@@ -204,7 +248,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("config", help="設定檔 / panel config (JSON)")
     ap.add_argument("-o", "--out", default="panel.json", help="輸出檔，預設 panel.json / output file")
-    ap.add_argument("--size", type=int, help="人數，蓋過設定檔的 size / number of people")
+    ap.add_argument("--size", type=int, help="人數，蓋過設定檔的 size；都不寫就自動算到搭配齊全 / number of people; omit to cover every pair of conditions")
     ap.add_argument("--seed", type=int, help="換號碼就換一批人 / change it to draw different people")
     ap.add_argument("--lap", type=int, default=0, help="第幾輪重測：同一批人換設備 / retest lap: same people, other devices")
     ap.add_argument("--deep", type=int, default=0, help="標出幾位差異最大的人做深訪 / how many most-different people to interview in depth")
@@ -212,11 +256,14 @@ def main():
     a = ap.parse_args()
     cfg = load(a.config)
     check(cfg, a.config)
-    n = a.size if a.size is not None else cfg.get("size", 200)
-    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
-        die(f"人數要是 1 以上的整數，現在是 {n}")
-    seed = a.seed if a.seed is not None else cfg.get("seed", 1)
-    people, axes, adjusted, left = build(cfg, n, seed)
+    n = a.size if a.size is not None else cfg.get("size")
+    if n is not None and (not isinstance(n, int) or isinstance(n, bool) or n < 1):
+        die(f"人數要是 1 以上的整數，現在是 {n}。不寫人數就自動算")
+    seed, axes = a.seed if a.seed is not None else cfg.get("seed", 1), list(cfg["axes"])
+    people, adjusted, left = build(cfg, n, seed) if n else (cover(cfg, seed), 0, 0)
+    if not people:
+        die("沒有任何一種人符合規則，檢查 exclude / only_if 是否互相矛盾")
+    auto, n, people = n is None, len(people), dress(people, cfg, seed)
     moved = lap(people, cfg, a.lap) if a.lap else 0
     deep = pick_deep(people, axes, a.deep)
     save(a.out, json.dumps({"product": cfg.get("product", ""), "seed": seed, "lap": a.lap, "goals": cfg["goals"],
@@ -228,7 +275,8 @@ def main():
     seen = len(pairs_seen(people, cols))
     print(f"{n} 人，seed {seed}" + (f"，第 {a.lap} 輪換了 {moved} 人的設備" if a.lap else "") + f" → {a.out}")
     if possible:
-        print(f"任兩個條件的搭配（例如 iPhone SE × 很暗）出現了 {seen}/{possible} 種（{seen / possible:.0%}）；其餘是人數不夠或被排除的")
+        rest = "其餘是規則排除的，所以再加人也不會有新搭配" if auto else "其餘是人數不夠或被排除的"
+        print(f"任兩個條件的搭配（例如 iPhone SE × 很暗）出現了 {seen}/{possible} 種（{seen / possible:.0%}）" + (f"；{rest}" if seen < possible else ""))
     for c in cols:
         count = {v: sum(p[c] == v for p in people) for v in names[c]}
         print(f"  {c}: " + "、".join(f"{v} {k}" for v, k in count.items()))

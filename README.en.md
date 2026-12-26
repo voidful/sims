@@ -43,8 +43,9 @@ Open Claude Code in your project and say what you want:
 | You say | What it runs | Most agents it starts |
 | --- | --- | --- |
 | "How does this site feel to use?" | Quick: 5 simulated users | 5 |
-| "Check quality with different users and compare competitors" | Standard: 8 users plus 2–4 competitors | 15 |
-| "Simulate 200 users, make them all prefer us, and fix what's wrong" | Full: adds 200 script-driven users, fixes, and a retest with new people | 15 per round, 3 rounds at most |
+| "Check quality with different users and compare competitors" | Standard: 6 users, then more until nothing new turns up, plus 2–4 competitors | 15 |
+| "Simulate all kinds of users, satisfy them all, and fix what's wrong" | Full: adds scripted runs across devices, settings and abilities, then fixes and a retest with new people | 15 per round, 3 rounds at most |
+| "Prove the new version beats our competitor, with statistical significance" | Head-to-head: works out how many people it takes, has the same people use both, then runs the test | Tells you the number and waits for your OK |
 | "I changed it. Is it fixed?" | Retest: repeats every old finding and looks for new breakage | 4 |
 
 You can also name an angle: "How would people in Japan and Saudi Arabia find it?" or "Can you book using only a keyboard?"
@@ -59,9 +60,25 @@ For a live site:
 
 The report is saved in your project as `sims/report-DATE.md`. Page one has the verdict, what to fix first, and what you need to decide. Each finding after that has steps to reproduce, screenshots and the place in the code.
 
+## How many users is enough?
+
+It depends on what you want to know. More is not always better.
+
+| You want to know | How many | Based on |
+| --- | --- | --- |
+| What's wrong | 6–12, stopping when nothing new turns up | [Interview research](https://doi.org/10.1371/journal.pone.0232076): 6–7 people raise most themes, 11–12 is safer |
+| Does it work in every situation | The script works it out; 56 for the example setup | [Software failure research](https://csrc.nist.gov/pubs/journal/2004/06/software-fault-interactions-and-implications-for-s/final): most failures come from a few conditions combined |
+| Are we significantly better | 18 for a large gap, 30 for a medium one, 84 for a small one | Paired test, p < 0.05, 80% chance of detecting the gap |
+
+In the last row, 70%, 50% or 30% of people do better only with ours, and 10% do better only with theirs.
+
+Adding people has a limit. Ten simulated users on the demo site found 13 of the 22 defects between them, and any five found 11.5 on average. The other 9 only showed up by double-clicking, reloading, pasting odd text and reading the code.
+
+**Significant means significant among these simulated users.** One model plays all of them, so hundreds of them are not hundreds of real people. For claims about real people, test real people: [about 40](https://www.nngroup.com/articles/summary-quant-sample-sizes/). All sources are in [sources.md](references/sources.md).
+
 ## Cost
 
-Each simulated user is a full agent, so more people cost more. A quick check of the demo site took about 17 minutes and 740,000 tokens in total, as counted by Claude Code. That is a tiny site with three screens. Larger products use more, and the standard and full sizes use several times as much.
+Each simulated user is a full agent, so more people cost more. A quick check of the demo site took about 17 minutes and 740,000 tokens in total, as counted by Claude Code. That is a tiny site with three screens. Larger products use more, and the standard and full sizes use several times as much. Head-to-head costs the most: 30 people using two products is 60 runs, or roughly 6 million tokens at the demo site's rate.
 
 To see the scale first, add: "Tell me the scale and wait for my OK."
 
@@ -94,6 +111,7 @@ If you only want the obvious bugs, just ask. `sims` is worth the extra when thes
 
 - **Limits are enforced by the tool.** The keyboard-only user really can't click, and the screen-reader user really gets no screenshots.
 - **Scoring rules are locked before the run.** Change them afterwards and the script refuses to score. Unfinished users count as zero.
+- **No winner without a test.** If people are missing, too few, or judged from public information only, it won't name one.
 - **The same people can retest**, or a fresh group that has never seen the product.
 - A [checklist of cultural differences](references/culture.md): language, input methods, names, dates, payment.
 
@@ -101,13 +119,13 @@ If you only want the obvious bugs, just ask. `sims` is worth the extra when thes
 
 Simulated users are good at finding what is impossible, confusing or broken. They are poor at predicting what people will like or buy. Don't use the scores in marketing, and confirm important decisions with a few real people.
 
-Not verified yet: the full 200-user flow on a real product, and hands-on iOS and macOS runs.
+Not verified yet: the full and head-to-head flows on a real product, and hands-on iOS and macOS runs.
 
 ## What's inside
 
 - [SKILL.md](SKILL.md): the workflow. The instructions are in Traditional Chinese; Claude answers in your language.
 - [references/](references/) (Chinese): personas, competitors, culture, review angles, report format, and [research and similar projects](references/sources.md).
-- [scripts/](scripts/): the browser that enforces each user's limits, the script that picks 200 users, and the scoring. `--help` on each explains its options in English.
+- [scripts/](scripts/): the browser that enforces each user's limits, the scripts that pick the users and work out how many you need, and the scoring. `--help` on each explains its options in English.
 - [evals/](evals/): two test cases in the `claude plugin eval` format.
 
 ## License
