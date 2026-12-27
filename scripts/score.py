@@ -119,7 +119,7 @@ def read_rows(path, people, known_needs, flag_cost):
         yield at, row
 
 
-def compare(ours, theirs, name, r, size):
+def compare(ours, theirs, name, r, size, en=False):
     """同一個人兩款都用過才比：先比有沒有做完，再比分數。"""
     both = [k for k in ours if k in theirs]
     diff = []
@@ -128,47 +128,71 @@ def compare(ours, theirs, name, r, size):
         diff.append(100 * (a[3]["done"] - b[3]["done"]) or a[0] - b[0])
     win, lose = sum(d > r["tie"] for d in diff), sum(d < -r["tie"] for d in diff)
     done = [sum(t[k][3]["done"] for k in both) for t in (ours, theirs)]
-    kinds = [(label, {t[k][3]["evidence"] for k in both}) for label, t in (("我們", ours), (name, theirs))]
+    kinds = [(label, {t[k][3]["evidence"] for k in both}) for label, t in (("our product" if en else "我們", ours), (name, theirs))]
     guessed = [label for label, kind in kinds if kind & {"public", "estimated"}]
-    why = f"{'、'.join(guessed)}不是全部實際操作過" if guessed else "固定腳本跑的，人數再多也是同一個結果" if any("scripted" in kind for _, kind in kinds) else ""
+    if guessed:
+        why = (", ".join(guessed) + " includes public or estimated evidence" if en
+               else f"{'、'.join(guessed)}不是全部實際操作過")
+    elif any("scripted" in kind for _, kind in kinds):
+        why = ("scripted cases are fixed" if en else "固定腳本跑的，人數再多也是同一個結果")
+    else:
+        why = ""
     gap = collections.Counter()
     for k in both:
         for need in ours[k][2]:
             gap[need] += ours[k][2][need] - theirs[k][2][need]
-    up = [f"{k}（多 {v:g}）" for k, v in gap.most_common(3) if v > 0]
-    down = [f"{k}（少 {-v:g}）" for k, v in reversed(gap.most_common()) if v < 0][:3]
+    up = [f"{k} (+{v:g})" if en else f"{k}（多 {v:g}）" for k, v in gap.most_common(3) if v > 0]
+    down = [f"{k} ({v:g})" if en else f"{k}（少 {-v:g}）" for k, v in reversed(gap.most_common()) if v < 0][:3]
 
     def steps(t):
         s = [t[k][3]["steps"] for k in both if t[k][3]["done"] and t[k][3]["steps"] is not None]
         return statistics.median(s) if s else None
     mine, other = steps(ours), steps(theirs)
-    said = [f"做完的人 {done[0]} 比 {done[1]}"]
-    if mine is not None and other is not None:
-        said.append(f"步數中位數 {mine:g} 比 {other:g}")
-    said.append("我們比較強的需求：" + ("、".join(up) or "沒有"))
-    said.append("比較弱的：" + ("、".join(down) or "沒有"))
+    if en:
+        said = [f"- Compared with {name}, completions were {done[0]} vs {done[1]}"]
+        if mine is not None and other is not None:
+            said.append(f"Median steps were {mine:g} vs {other:g}")
+        said.append("Higher need totals — " + (", ".join(up) or "none"))
+        said.append("Lower need totals — " + (", ".join(down) or "none"))
+        summary = ". ".join(said) + "."
+    else:
+        said = [f"做完的人 {done[0]} 比 {done[1]}"]
+        if mine is not None and other is not None:
+            said.append(f"步數中位數 {mine:g} 比 {other:g}")
+        said.append("我們比較強的需求：" + ("、".join(up) or "沒有"))
+        said.append("比較弱的：" + ("、".join(down) or "沒有"))
+        summary = f"- 和{name}比：" + "；".join(said) + "。"
     return {"name": name, "win": win, "lose": lose, "both": len(both), "size": size, "why": why,
-            "fewer_done": done[0] < done[1], "said": f"- 和{name}比：" + "；".join(said) + "。"}
+            "fewer_done": done[0] < done[1], "said": summary}
 
 
-def verdict(c, p, rivals):
+def verdict(c, p, rivals, en=False):
     """判定只有在人數照計畫測完、而且兩邊都真的操作過時才做檢定。"""
     win, lose, both = c["win"], c["lose"], c["both"]
     tie = both - win - lose
     if c["why"]:
+        if en:
+            trend = "Higher" if win > lose else "Lower" if win < lose else "No clear difference"
+            return f"{trend} ({c['why']}, no statistical test)"
         return f"{'看起來較好' if win > lose else '看起來較差' if win < lose else '看不出差別'}（{c['why']}，不做檢定）"
     if both < c["size"]:
+        if en:
+            return f"Incomplete ({both}/{c['size']} pairs)"
         return f"還沒測完，先不判（{both}/{c['size']} 人兩款都用過）"
-    most = f"，但 {tie}/{both} 人沒差別" if tie > both / 2 else ""
+    most = (f", with {tie}/{both} ties" if en else f"，但 {tie}/{both} 人沒差別") if tie > both / 2 else ""
     if p < ALPHA:
         if win < lose:
-            return "顯著落後" + most
+            return ("Significantly lower" if en else "顯著落後") + most
+        if en:
+            return "Higher score but fewer completions, no win" if c["fewer_done"] else "Significantly higher" + most
         return "不算勝出：分數較高，但做完的人比較少" if c["fewer_done"] else "顯著勝出" + most
     if most:
-        return f"多半平手（{tie}/{both}）"
+        return f"Mostly ties ({tie}/{both})" if en else f"多半平手（{tie}/{both}）"
     if sign_p(win + lose, 0) * rivals >= ALPHA:
+        if en:
+            return f"Too few decisive pairs ({win + lose}) to reach significance even with all wins"
         return f"樣本不足（只有 {win + lose} 人分出高下，全贏也不會顯著）"
-    return "沒有顯著差異（不代表一樣好）"
+    return "No significant difference. Equivalence remains untested." if en else "沒有顯著差異（不代表一樣好）"
 
 
 def run(a):
@@ -194,39 +218,58 @@ def run(a):
         die(f"結果裡沒有「{ours}」，只有：{'、'.join(table) or '（空的）'}")
 
     names = [ours] + [n for n in table if n != ours]
-    out = [f"模擬使用者 {len(people)} 人，seed {panel['seed']}，標準 `{digest(r)}` 於 {lock['at']} 鎖定。滿意度是固定規則算出來的分數，不是真人評價。"]
+    en = a.lang == "en"
+    if en:
+        out = [f"Simulated users {len(people)}, seed {panel['seed']}. Rubric `{digest(r)}` locked at {lock['at']}. "
+               "Satisfaction scores follow fixed rules and cannot measure human opinions."]
+    else:
+        out = [f"模擬使用者 {len(people)} 人，seed {panel['seed']}，標準 `{digest(r)}` 於 {lock['at']} 鎖定。滿意度是固定規則算出來的分數，不是真人評價。"]
     missing = [k for k in people if k not in table[ours]]
     if missing:
-        out += ["", f"**還有 {len(missing)} 人沒測，以下都是暫時的結果：** " + "、".join(missing[:20]) + ("…" if len(missing) > 20 else "")]
+        msg = (f"**Provisional results. Untested cases ({len(missing)})** " if en
+               else f"**還有 {len(missing)} 人沒測，以下都是暫時的結果：** ")
+        out += ["", msg + (", " if en else "、").join(missing[:20]) + ("…" if len(missing) > 20 else "")]
     if silent:
-        out += ["", f"有 {silent} 筆沒有回報全部需求，沒回報的算沒做到。"]
+        out += ["", (f"Rows with unreported needs ({silent}). Missing values count as unmet." if en
+                     else f"有 {silent} 筆沒有回報全部需求，沒回報的算沒做到。")]
     out += ["", "| | " + " | ".join(names) + " |", "| --- |" + " ---: |" * len(names)]
 
     def line(label, cell):
         out.append(f"| {label} | " + " | ".join(cell(table[n]) for n in names) + " |")
-    line("做完任務", lambda t: f"{sum(v[3]['done'] for v in t.values())}/{len(t)}")
-    for i, name in enumerate(LEVELS):
-        line(name, lambda t: f"{sum(v[1] == i for v in t.values())} 人")
-    line("沒測到", lambda t: f"{len(people) - len(t)} 人")
-    line("平均分數", lambda t: f"{statistics.mean(v[0] for v in t.values()):.1f}")
+    line("Completed" if en else "做完任務", lambda t: f"{sum(v[3]['done'] for v in t.values())}/{len(t)}")
+    levels = ["Very satisfied", "Satisfied", "Neutral", "Dissatisfied"] if en else LEVELS
+    for i, name in enumerate(levels):
+        line(name, lambda t: str(sum(v[1] == i for v in t.values())) + ("" if en else " 人"))
+    line("Untested" if en else "沒測到", lambda t: str(len(people) - len(t)) + ("" if en else " 人"))
+    line("Mean score" if en else "平均分數", lambda t: f"{statistics.mean(v[0] for v in t.values()):.1f}")
     done_steps = lambda t: [v[3]["steps"] for v in t.values() if v[3]["done"] and v[3]["steps"] is not None]
-    line("做完的人步數中位數", lambda t: f"{statistics.median(done_steps(t)):g}" if done_steps(t) else "—")
+    line("Median steps to completion" if en else "做完的人步數中位數",
+         lambda t: f"{statistics.median(done_steps(t)):g}" if done_steps(t) else "—")
     for key, label in EVIDENCE.items():
-        line(f"根據：{label}", lambda t: f"{sum(v[3]['evidence'] == key for v in t.values())} 筆")
+        line(f"Evidence ({key})" if en else f"根據：{label}",
+             lambda t: str(sum(v[3]["evidence"] == key for v in t.values())) + ("" if en else " 筆"))
 
     if len(names) > 1:
-        rows = [compare(table[ours], table[n], n, r, len(people)) for n in names[1:]]
+        rows = [compare(table[ours], table[n], n, r, len(people), en) for n in names[1:]]
         tested = [c for c in rows if not c["why"]]
         fixed = holm([sign_p(c["win"], c["lose"]) if c["both"] == c["size"] else 1.0 for c in tested])
         ps = {c["name"]: p for c, p in zip(tested, fixed)}
-        out += ["", "| 對手 | 勝 | 負 | 平 | 勝率（不計平手） | 95% 區間 | p 值 | 判定 |", "| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |"]
+        header = ("| Compared with | Wins | Losses | Ties | Win rate excluding ties | 95% interval | p | Verdict |" if en
+                  else "| 對手 | 勝 | 負 | 平 | 勝率（不計平手） | 95% 區間 | p 值 | 判定 |")
+        out += ["", header, "| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |"]
         for c in rows:
             win, lose, p = c["win"], c["lose"], ps.get(c["name"], 1.0)
             ready = not c["why"] and c["both"] == c["size"]
             low, high = interval(win, lose)
             out.append(f"| {c['name']} | {win} | {lose} | {c['both'] - win - lose} | {f'{win / (win + lose):.0%}' if win + lose else '—'} | "
-                       f"{f'{low:.0%}–{high:.0%}' if ready and win + lose else '—'} | {('<0.001' if p < 0.001 else f'{p:.3f}') if ready else '—'} | {verdict(c, p, len(tested))} |")
-        if tested:
+                       f"{f'{low:.0%}–{high:.0%}' if ready and win + lose else '—'} | {('<0.001' if p < 0.001 else f'{p:.3f}') if ready else '—'} | {verdict(c, p, len(tested), en)} |")
+        if tested and en:
+            adjustment = f" Holm correction covers {len(tested)} comparisons." if len(tested) > 1 else ""
+            out += ["", "Each p value comes from a two-sided exact paired sign test with a 0.05 threshold."
+                    + adjustment + " Inference is limited to these simulations. Human outcomes may differ."]
+            if len(lock["panels"]) > 1:
+                out += ["", f"This rubric covers {len(lock['panels'])} panels. Report every panel to avoid selection bias."]
+        elif tested:
             out += ["", "p 值來自同一人用兩款的配對檢定（精確、雙尾），小於 0.05 才說顯著" + (f"；一次比 {len(tested)} 款，已校正" if len(tested) > 1 else "") +
                     "。顯著只代表這批模擬使用者：同一個模型扮的人比真人像彼此，不能推論到真正的使用者。"]
             if len(lock["panels"]) > 1:
@@ -239,13 +282,23 @@ def run(a):
         if level > 0:
             unmet.update(x for x, g in got.items() if g < 1)
         if not row["done"]:
-            stuck.append(f"- {k}（{people[k]['goal']}）：{row.get('note') or '沒有寫原因'}")
+            if en:
+                stuck.append(f"- {k} ({people[k]['goal']}) — {row.get('note') or 'No reason recorded'}")
+            else:
+                stuck.append(f"- {k}（{people[k]['goal']}）：{row.get('note') or '沒有寫原因'}")
     if unmet:
-        out += ["", f"{ours}沒有到「非常滿意」的人，缺的是：" + "；".join(f"{x} {c} 人" for x, c in unmet.most_common(12)) + "。"]
+        if en:
+            out += ["", f"**Unmet needs below the highest rating for {ours}**", ""]
+            out += [f"- {x} ({c})" for x, c in unmet.most_common(12)]
+        else:
+            out += ["", f"{ours}沒有到「非常滿意」的人，缺的是：" + "；".join(f"{x} {c} 人" for x, c in unmet.most_common(12)) + "。"]
     if flags:
-        out += ["", f"{ours}過程中的阻礙：" + "；".join(f"{x} {c} 次" for x, c in flags.most_common()) + "。"]
+        if en:
+            out += ["", f"**Obstacles for {ours}**", ""] + [f"- {x} ({c})" for x, c in flags.most_common()]
+        else:
+            out += ["", f"{ours}過程中的阻礙：" + "；".join(f"{x} {c} 次" for x, c in flags.most_common()) + "。"]
     if stuck:
-        out += ["", f"{ours}沒做完任務的人：", ""] + stuck
+        out += ["", f"**Incomplete tasks for {ours}**" if en else f"{ours}沒做完任務的人：", ""] + stuck
     text = "\n".join(out)
     print(text)
     if a.out:
@@ -262,6 +315,7 @@ def main():
     s.add_argument("rubric", help="鎖定過的標準 / locked rubric")
     s.add_argument("panel", help="鎖定過的名單 / locked panel")
     s.add_argument("results", help="測試結果，一行一筆 / results, one JSON object per line")
+    s.add_argument("--lang", choices=("zh", "en"), default="zh", help="報告語言 / report language (default zh)")
     s.add_argument("--ours", required=True, help="結果檔裡我們的產品名稱 / our product name in the results")
     s.add_argument("-o", "--out", help="另存成 Markdown 檔 / also save the report")
     s.add_argument("--force", action="store_true", help="允許覆蓋已存在的輸出檔 / overwrite the output file")

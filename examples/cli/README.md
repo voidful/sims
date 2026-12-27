@@ -9,6 +9,8 @@ python3 examples/cli/run.py --verify "sims/cli-first"
 
 [示範工具](surname.py) 故意把姓氏截成一個字。預期看到 **2/8** 完成，另外六筆即使程式正常結束，仍未完成任務。這八筆為固定腳本案例，角色設定和一步完成的預算都是示範假設，不能用來估計真人成功率或滿意度。
 
+如需英文任務說明、需求欄位與報告，建立結果時加 `--lang en`。驗證會比對完整名單來辨識語言。未指定語言時建立的報告維持繁體中文。
+
 ## 從結果查回輸入
 
 1. [panel.config.json](panel.config.json) 設定同一件事「保留完整姓氏」。每個姓氏都測一次命令列參數及一次標準輸入，涵蓋逐筆登記與批次匯入兩種情境。
@@ -34,4 +36,23 @@ python3 scripts/score.py run sims/cli-first/rubric.json sims/cli-first/panel.jso
 
 ## English quick reference
 
-From the repository root, run the two Python commands above with a new output folder. The toy program deliberately truncates surnames. Four fictitious inputs each take two paths, an argument and standard input. Only two of eight cases preserve the name. Match each `person` to its `id` in `panel.json`. Compare the expected value and stdout in `trace.jsonl` with the outcome and issue ID in `results.jsonl` and `findings.jsonl`. All eight cases are scripted. The verification command replays the bundled example and checks the saved evidence and report without overwriting them. Keep sensitive inputs and outputs out of logs.
+Run these commands from the repository root with Python 3.9 or later and a new directory.
+
+```sh
+python3 examples/cli/run.py --lang en --out "sims/cli-en"
+python3 examples/cli/run.py --verify "sims/cli-en"
+```
+
+The example deliberately truncates surnames. Each of four fictitious names takes two paths, via an argument and standard input. Expect **2/8** completions even though all eight commands exit successfully. These scripted cases illustrate a failure mode. They cannot estimate satisfaction or predict success for real users.
+
+1. Open `report.md` and pick a person marked `S-01`. This means that the output differs from the expected surname. `S-02` indicates a command failure.
+2. Match the person to `id` in `panel.json` and `person` in all three JSONL files. In `trace.jsonl`, compare `expected`, `stdout` and `exit`.
+3. Check `Complete surname` and `Successful exit` in `results.jsonl`, then look up the issue in `findings.jsonl`. For example, `De la Cruz` becomes `D` even with exit code 0.
+
+Verification matches the entire saved panel against the bundled example in either language, replays the commands and checks the evidence and the report without changing them. You can request a specific language with `--verify DIR --lang en`. Keep the original folder when you change the example. Use fictitious data and keep sensitive inputs and outputs out of logs.
+
+To recompute the English report alone, run the following command. The scorer translates its own headings and explanations. It preserves your product names, need labels and notes. This also works with older panels that use Chinese labels.
+
+```sh
+python3 scripts/score.py run sims/cli-en/rubric.json sims/cli-en/panel.json sims/cli-en/results.jsonl --ours surname --lang en
+```

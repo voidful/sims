@@ -206,6 +206,39 @@ class Score(unittest.TestCase):
         self.assertIn("| 非常滿意 | 0 人 |", out)
         self.assertIn("20 筆沒有回報全部需求", out)
 
+    def test_english_output_keeps_the_paired_counts_and_caller_labels(self):
+        win = self.rows("我們") + self.rows("other", need=0)
+        zh = self.run_score(win).stdout
+        report = self.run_score(win, "--lang", "en")
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertIn("Simulated users 20", report.stdout)
+        self.assertIn("| Completed | 20/20 | 20/20 |", report.stdout)
+        self.assertIn("Significantly higher", report.stdout)
+        self.assertIn("不閃退", report.stdout)
+        def cells(text):
+            return [line.split("|")[2:-2] for line in text.splitlines() if line.startswith("| other |")]
+        self.assertEqual(len(cells(zh)), 1)
+        self.assertEqual(cells(zh), cells(report.stdout))
+        self.assertIn("exact paired sign test", report.stdout)
+        self.assertNotIn("顯著勝出", report.stdout)
+
+    def test_english_output_explains_incomplete_and_scripted_comparisons(self):
+        def en(rows):
+            report = self.run_score(rows, "--lang", "en")
+            self.assertEqual(report.returncode, 0, report.stderr)
+            return report.stdout
+        partial = en(self.rows("我們", 2, needs={}) + self.rows("other"))
+        self.assertIn("Untested cases (18)", partial)
+        self.assertIn("Incomplete (2/20 pairs)", partial)
+        self.assertIn("unreported needs (2)", partial)
+        fixed = en(self.rows("我們") + self.rows("other", evidence="scripted"))
+        self.assertIn("scripted cases are fixed", fixed)
+        self.assertNotIn("exact paired sign test", fixed)
+        public = en(self.rows("我們") + self.rows("other", evidence="public"))
+        self.assertIn("other includes public or estimated evidence", public)
+        self.assertNotIn("Significantly", public)
+        self.assertIn("Mostly ties", en(self.rows("我們") + self.rows("other")))
+
     def test_unfinished_task_scores_nothing(self):
         out = self.run_score(self.rows("我們", done=False)).stdout
         self.assertIn("| 不滿意 | 20 人 |", out)

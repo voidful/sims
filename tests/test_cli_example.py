@@ -15,8 +15,8 @@ class CliExample(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.out = Path(temp.name) / "試用 results"
 
-    def call(self, flag):
-        return subprocess.run([sys.executable, ROOT / "examples/cli/run.py", flag, self.out],
+    def call(self, flag, *args):
+        return subprocess.run([sys.executable, ROOT / "examples/cli/run.py", flag, self.out, *args],
                               cwd=self.out.parent, capture_output=True, text=True, timeout=25)
 
     def test_full_trace_and_replay(self):
@@ -38,6 +38,34 @@ class CliExample(unittest.TestCase):
         self.assertIn("2/8", run.stdout)
         self.assertNotEqual(self.call("--out").returncode, 0)
         self.assertEqual(self.call("--verify").returncode, 0)
+
+    def test_english_run_preserves_evidence_and_replays_without_a_language_flag(self):
+        self.assertEqual(self.call("--out").returncode, 0)
+        original = self.out
+        self.out = self.out.parent / "English results"
+        result = self.call("--out", "--lang", "en")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| Completed | 2/8 |", result.stdout)
+        self.assertIn("| Evidence (scripted) | 8 |", result.stdout)
+        self.assertIn("Complete surname (6)", result.stdout)
+        self.assertEqual(result.stdout.count("S-01"), 6)
+        self.assertNotRegex(result.stdout, r"[\u4e00-\u9fff]")
+        for file in ("trace.jsonl", "findings.jsonl"):
+            self.assertEqual((original / file).read_bytes(), (self.out / file).read_bytes())
+        panel = json.loads((self.out / "panel.json").read_text(encoding="utf-8"))
+        self.assertEqual(panel["goals"][0]["budget"], 1)
+        self.assertIn("full surname", panel["goals"][0]["done_when"])
+        rows = (self.out / "results.jsonl").read_text(encoding="utf-8").splitlines()
+        for person, line in zip(panel["people"], rows):
+            row = json.loads(line)
+            self.assertEqual(set(person["needs"]), set(row["needs"]))
+            self.assertEqual(row["needs"], {"Complete surname": int(row["done"]), "Successful exit": 1})
+        before = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        self.assertEqual(self.call("--verify").returncode, 0)
+        self.assertNotEqual(self.call("--verify", "--lang", "zh").returncode, 0)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.out.iterdir()})
+        (self.out / "report.md").write_text("Changed", encoding="utf-8")
+        self.assertIn("report.md differs", self.call("--verify").stderr)
 
     def test_a_changed_or_missing_row_is_located(self):
         self.assertEqual(self.call("--out").returncode, 0)

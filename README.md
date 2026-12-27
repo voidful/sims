@@ -23,6 +23,8 @@ python3 examples/cli/run.py --verify sims/cli-first
 
 示範工具故意只留第一個字，預期八次有兩次完成。這是固定腳本練習。要看獨立代理的操作和證據，請參考[露營範例的追查說明](examples/report/README.md)。
 
+英文示範請在建立資料夾時加 `--lang en`。驗證會自動比對語言。`score.py run --lang en` 可以將既有資料的報告標題和解說改成英文，保留原始需求名稱與筆記。
+
 ## 安裝
 
 需要 [Claude Code](https://code.claude.com/docs)。不熟終端機的話，把這句話貼給 Claude Code：
