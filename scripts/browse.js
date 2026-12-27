@@ -5,6 +5,7 @@
    node browse.js open U1 http://localhost:3000 --device phone-small --dark
    node browse.js U1 tap 180 420                 # 座標看最近一張截圖 / coordinates from the latest screenshot
    node browse.js U1 type "林" key Tab type "0912345678"
+   node browse.js status [U1] [--json]           # 查看還開著的瀏覽器與進度 / inspect live sessions
    node browse.js close U1                       # 關掉瀏覽器並清掉它的暫存檔
 
    open 的選項 / options
@@ -15,7 +16,9 @@
      --cvd deuteranopia  色覺模擬（protanopia、deuteranopia、tritanopia、achromatopsia）
      --jitter 8          點擊隨機偏幾個像素    --net slow          慢網路
      --patience 25       做幾個動作後就沒耐心了 --tz Asia/Tokyo     時區    --lang ja-JP  語言
-     --shots 資料夾       截圖放哪，預設 sims/shots/<代號>
+     --shots 資料夾       截圖與紀錄放哪，預設 sims/shots/<代號>（同時寫入 actions.log 與結構化 events.jsonl）
+     --round 1           第幾輪模擬（寫進 events.jsonl，預設 1）/ simulation round number
+     --channel web       渠道或版本標籤（寫進 events.jsonl，預設 default）/ channel or variant tag
      --allow-submit staging.example.com,api.staging.example.com
                          本機以外的網站一律擋下送出（POST 等），只放行這裡列出的網域和它的子網域。
                          連到別的網域時照樣擋。用 POST 讀資料的網站（例如 GraphQL）會因此少掉內容，不算網站壞掉 / submits are blocked except on localhost and the hosts listed here
@@ -40,7 +43,7 @@ const KEYS = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Space: 3
 const PUNCTUATION = { ';': 186, '=': 187, ',': 188, '-': 189, '.': 190, '/': 191, '`': 192, '[': 219, '\\': 220, ']': 221, "'": 222 };
 const MODIFIERS = { Alt: 1, Control: 2, Ctrl: 2, Meta: 4, Cmd: 4, Shift: 8 };
 const ARGS = { tap: 2, tapon: 1, taptwice: 3, type: 1, key: 1, scroll: 1, back: 0, reload: 0, wait: 1, look: 0, offline: 1, paste: 1, accept: 0, dismiss: 0, closetab: 0, ime: 2, pick: 1 };
-const FLAGS = { device: 1, size: 1, touch: 0, only: 1, zoom: 1, dark: 0, cvd: 1, jitter: 1, net: 1, patience: 1, tz: 1, lang: 1, shots: 1, 'allow-submit': 1, hide: 1, show: 0, 'login-from': 1 };
+const FLAGS = { device: 1, size: 1, touch: 0, only: 1, zoom: 1, dark: 0, cvd: 1, jitter: 1, net: 1, patience: 1, tz: 1, lang: 1, shots: 1, round: 1, channel: 1, 'allow-submit': 1, hide: 1, show: 0, 'login-from': 1 };
 const HOME = path.resolve(os.tmpdir(), 'sims-browse');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const die = msg => { console.error('錯誤：' + msg); process.exit(1); };
@@ -92,7 +95,10 @@ function parseOpen(id, argv) {
   if (o.only && !['keyboard', 'reader'].includes(o.only)) die('--only 可以用 keyboard 或 reader');
   if (o.net && o.net !== 'slow') die('--net 只有 slow');
   for (const k of ['zoom', 'jitter', 'patience']) if (o[k] !== undefined && !(Number(o[k]) > 0)) die(`--${k} 要是大於 0 的數字`);
+  if (o.round !== undefined && (!Number.isInteger(Number(o.round)) || Number(o.round) < 1)) die('--round 要是 1 以上的整數');
+  if (o.channel !== undefined && !String(o.channel).trim()) die('--channel 不能是空白');
   o.zoom = Number(o.zoom || 1); o.jitter = Number(o.jitter || 0); o.patience = Number(o.patience || Infinity);
+  o.round = Number(o.round || 1); o.channel = String(o.channel || 'default').trim();
   o.shots = path.resolve(o.shots || path.join('sims', 'shots', id));
   o.allow = (o['allow-submit'] || '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean);
   if (o.allow.some(h => !/^[a-z0-9.-]+$/.test(h))) die('--allow-submit 只寫網域，例如 staging.example.com，不要寫 https:// 或路徑');
@@ -104,9 +110,17 @@ async function serve(o) {
   const profile = fs.mkdtempSync(path.join(HOME, 'profile-'));
   const args = [...(o.show ? [] : ['--headless=new']), '--remote-debugging-pipe', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--disable-background-networking', '--lang=' + (o.lang || 'zh-TW'), 'about:blank'];
   if (process.getuid && process.getuid() === 0) args.unshift('--no-sandbox');
-  const chrome = spawn(findChrome(), args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
-  const waiting = new Map(), notes = [], tabs = [];
-  let serial = 0, buffer = '', dialog = null, dialogOpened = () => {}, used = 0, shot = 0, seed = parseInt(crypto.createHash('md5').update(o.id).digest('hex').slice(0, 7), 16) || 1;
+  // Chrome places its own SingletonSocket under $TMPDIR/com.google.Chrome.*/SingletonSocket,
+  // which aborts on Linux when TMPDIR approaches the 108-byte sun_path limit. Keep browse.js's
+  // own socket/profile/logs inside HOME, while giving Chrome a short TMPDIR when needed.
+  const chromeEnv = { ...process.env };
+  if (process.platform !== 'win32' && Buffer.byteLength(chromeEnv.TMPDIR || '', 'utf8') > 60 && fs.existsSync('/tmp')) chromeEnv.TMPDIR = '/tmp';
+  const chrome = spawn(findChrome(), args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], env: chromeEnv });
+  const waiting = new Map(), notes = [], jsErrors = [], blockedSubmits = [], tabs = [];
+  let serial = 0, buffer = '', dialog = null, dialogOpened = () => {}, used = 0, step = 0, shot = 0, currentUrl = o.url;
+  const startedAt = new Date().toISOString();
+  let lastActiveAt = startedAt;
+  let seed = parseInt(crypto.createHash('md5').update(o.id).digest('hex').slice(0, 7), 16) || 1;
   const random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
   const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
     const id = ++serial;
@@ -116,6 +130,7 @@ async function serve(o) {
   const mayReceive = url => isLocal(url) || o.allow.some(h => ('.' + new URL(url).hostname).endsWith('.' + h));
   const quiet = (...a) => send(...a).catch(() => {});
   const tab = () => tabs[tabs.length - 1].session;
+  const writeEvent = entry => { try { fs.appendFileSync(path.join(o.shots, 'events.jsonl'), JSON.stringify({ timestamp: new Date().toISOString(), person: o.id, round: o.round, channel: o.channel, ...entry }) + '\n'); } catch {} };
   // 對話框打開時，瀏覽器不會回覆其他指令，所以兩者誰先到就算誰
   const act = (method, params) => dialog ? Promise.resolve() : Promise.race([send(method, params, tab()), new Promise(r => { dialogOpened = r; })]);
 
@@ -156,12 +171,18 @@ async function serve(o) {
     } else if (method === 'Fetch.requestPaused') {
       const { method: verb, url } = p.request;
       if (['GET', 'HEAD', 'OPTIONS'].includes(verb) || mayReceive(url)) return quiet('Fetch.continueRequest', { requestId: p.requestId }, sessionId);
-      notes.push(`擋下送出：${verb} ${url.split('?')[0]}（這個網域沒有列在 --allow-submit）`);
+      const cleanUrl = url.split('?')[0];
+      blockedSubmits.push({ method: verb, url: cleanUrl });
+      notes.push(`擋下送出：${verb} ${cleanUrl}（這個網域沒有列在 --allow-submit）`);
       quiet('Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }, sessionId);
     } else if (method === 'Page.javascriptDialogOpening') {
       dialog = { ...p, session: sessionId }; dialogOpened();
     } else if (method === 'Page.javascriptDialogClosed') dialog = null;
-    else if (method === 'Runtime.exceptionThrown') notes.push('網頁程式出錯：' + (p.exceptionDetails.exception?.description || p.exceptionDetails.text).split('\n')[0]);
+    else if (method === 'Runtime.exceptionThrown') {
+      const msg = (p.exceptionDetails.exception?.description || p.exceptionDetails.text).split('\n')[0];
+      jsErrors.push(msg);
+      notes.push('網頁程式出錯：' + msg);
+    }
   }
   chrome.stdio[4].on('data', d => {
     buffer += d;
@@ -275,7 +296,7 @@ async function serve(o) {
     return e.tagName.toLowerCase() + '「' + (e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || e.placeholder || '沒有名稱').trim().slice(0, 60) + '」' + ('value' in e && e.value ? ' 內容=「' + e.value + '」' : ''); })()`);
 
   async function perform(argv) {
-    let listed = '';
+    let listed = '', patienceExhausted = false, shotFile = null;
     const lines = [], banned = o.only ? ['tap', 'tapon', 'taptwice', 'scroll'] : [];
     const steps = [];
     for (let i = 0; i < argv.length;) {
@@ -285,16 +306,27 @@ async function serve(o) {
       if (argv.length - i < ARGS[name]) throw new Error(`${name} 後面少了內容`);
       steps.push([name, argv.slice(i, i += ARGS[name])]);
     }
+    const executed = [];
     for (const [name, args] of steps) {
       if (dialog && !['accept', 'dismiss'].includes(name)) break;
-      if (!['look', 'wait', 'accept', 'dismiss'].includes(name) && ++used > o.patience) { lines.push(`這位使用者已經做了 ${o.patience} 個動作，耐心用完，會在這裡離開。`); break; }
+      if (!['look', 'wait', 'accept', 'dismiss'].includes(name) && ++used > o.patience) {
+        patienceExhausted = true;
+        lines.push(`這位使用者已經做了 ${o.patience} 個動作，耐心用完，會在這裡離開。`);
+        break;
+      }
       await actions[name](...args);
+      executed.push([name, args]);
       await sleep(150);
       if (o.only && name === 'key' && !dialog) lines.push(`${args[0]} → ${await focus()}`);
       if (/^(tap|key)/.test(name) && !dialog) { const list = await choices(); if (list && list !== listed) lines.push(list); listed = list; }
     }
-    if (!dialog) await sleep(400);
-    lines.push(...notes.splice(0));
+    if (!dialog) {
+      await sleep(400);
+      const href = await evaluate('location.href').catch(() => null);
+      if (typeof href === 'string' && href) currentUrl = href;
+    }
+    const turnNotes = notes.splice(0), turnErrors = jsErrors.splice(0), turnBlocked = blockedSubmits.splice(0);
+    lines.push(...turnNotes);
     if (dialog) lines.push(`跳出對話框（${dialog.type}）：「${dialog.message}」 用 accept 或 dismiss 回答`);
     else if (o.only === 'reader') lines.push(await tree());
     else {
@@ -302,9 +334,26 @@ async function serve(o) {
       let file;
       do file = path.join(o.shots, String(++shot).padStart(3, '0') + '.png'); while (fs.existsSync(file));
       fs.writeFileSync(file, Buffer.from(data, 'base64'));
+      shotFile = file;
       lines.push('截圖：' + file);
     }
+    step++;
+    lastActiveAt = new Date().toISOString();
     fs.appendFileSync(path.join(o.shots, 'actions.log'), JSON.stringify(argv) + '\n');
+    writeEvent({
+      event_type: 'action',
+      step,
+      url: currentUrl,
+      actions: executed.map(([name, args]) => ({ name, args })),
+      notes: turnNotes,
+      js_errors: turnErrors,
+      blocked_submits: turnBlocked,
+      dialog: dialog ? { type: dialog.type, message: dialog.message } : null,
+      screenshot: shotFile,
+      patience_used: used,
+      patience_limit: o.patience >= 1e9 ? null : o.patience,
+      patience_exhausted: patienceExhausted,
+    });
     return lines.join('\n');
   }
 
@@ -313,6 +362,7 @@ async function serve(o) {
   const quit = async crashed => {
     if (closing) return;
     closing = true;
+    writeEvent({ event_type: 'session_end', total_steps: step, total_actions: used, url: currentUrl, crashed: crashed === true });
     const gone = chrome.exitCode !== null || chrome.signalCode ? Promise.resolve() : new Promise(r => chrome.once('exit', r));
     quiet('Browser.close');
     if (await Promise.race([gone.then(() => 1), sleep(5000)]) !== 1) { chrome.kill('SIGKILL'); await gone; }
@@ -338,6 +388,16 @@ async function serve(o) {
   if (!mayReceive(o.url)) first += '當成正式網站：送出（POST 等）會被擋下。擋不到 WebSocket 和用 GET 改資料的網站，仍要停在送出前。\n';
   await sleep(1000);
   if (borrowed) await quiet('Page.removeScriptToEvaluateOnNewDocument', borrowed, tab());
+  const startHref = await evaluate('location.href').catch(() => null);
+  if (typeof startHref === 'string' && startHref) currentUrl = startHref;
+  writeEvent({
+    event_type: 'session_start',
+    url: currentUrl,
+    may_submit: mayReceive(o.url),
+    device: { width: o.w, height: o.h, touch: o.touch, zoom: o.zoom, dark: !!o.dark, only: o.only || null, cvd: o.cvd || null, jitter: o.jitter, net: o.net || null, lang: o.lang || null, tz: o.tz || null },
+    patience_limit: o.patience >= 1e9 ? null : o.patience,
+    shots_dir: o.shots,
+  });
 
   let idle, queue = Promise.resolve();
   const rest = () => { clearTimeout(idle); idle = setTimeout(quit, 30 * 60e3); }; // 半小時沒人用就自己關
@@ -352,6 +412,24 @@ async function serve(o) {
         const argv = JSON.parse(body);
         if (closing) return c.end(JSON.stringify({ error: '正在關閉' }));
         if (argv[0] === 'close') { c.end(JSON.stringify({ text: `${o.id} 已關閉，一共做了 ${used} 個動作` })); await sleep(50); return quit(); }
+        if (argv[0] === '__status') {
+          return c.end(JSON.stringify({
+            status: {
+              id: o.id,
+              url: currentUrl,
+              round: o.round,
+              channel: o.channel,
+              steps: step,
+              actions_used: used,
+              patience_limit: o.patience >= 1e9 ? null : o.patience,
+              open_tabs: tabs.length,
+              has_dialog: !!dialog,
+              shots_dir: o.shots,
+              started_at: startedAt,
+              last_active_at: lastActiveAt,
+            },
+          }));
+        }
         if (argv[0] === '__login') { // 給 --login-from 用，內容不會印到畫面上
           const { cookies } = await send('Storage.getCookies');
           const [origin, storage] = JSON.parse(await evaluate('JSON.stringify([location.origin, Object.entries(localStorage)])'));
@@ -373,6 +451,41 @@ const ask = (id, argv) => new Promise((ok, no) => {
   c.on('data', d => body += d).on('end', () => { try { ok(JSON.parse(body)); } catch { no(new Error('瀏覽器沒有回應')); } }).on('error', no);
 });
 
+async function showStatus(argv) {
+  let asJson = false;
+  const rest = [];
+  for (const arg of argv) {
+    if (arg === '--json') asJson = true;
+    else if (arg.startsWith('-')) die(`status 不認識 ${arg} 這個選項（只支援 --json）`);
+    else rest.push(arg);
+  }
+  if (rest.length > 1) die('status 最多指定一個使用者代號');
+  const target = rest[0];
+  if (target) {
+    if (!validId(target)) die('使用者代號只能用英文、數字、- 和 _，例如 U1');
+    socketDirectory();
+    const r = await ask(target, ['__status']).catch(() => die(`${target} 沒有開著`));
+    if (r.error) die(r.error);
+    const s = r.status;
+    if (asJson) return console.log(JSON.stringify(s, null, 2));
+    return console.log(`${s.id}  round=${s.round}  channel=${s.channel}  steps=${s.steps}  actions=${s.actions_used}${s.patience_limit ? '/' + s.patience_limit : ''}  url=${s.url}`);
+  }
+  const active = [];
+  if (process.platform !== 'win32' && fs.existsSync(HOME)) {
+    socketDirectory();
+    const socks = fs.readdirSync(HOME).filter(f => f.endsWith('.sock')).sort();
+    for (const f of socks) {
+      const id = f.slice(0, -5);
+      if (!validId(id)) continue;
+      const r = await ask(id, ['__status']).catch(() => null);
+      if (r && r.status) active.push(r.status);
+    }
+  }
+  if (asJson) return console.log(JSON.stringify(active, null, 2));
+  if (!active.length) return console.log('沒有開著的瀏覽器');
+  for (const s of active) console.log(`${s.id}  round=${s.round}  channel=${s.channel}  steps=${s.steps}  actions=${s.actions_used}${s.patience_limit ? '/' + s.patience_limit : ''}  url=${s.url}`);
+}
+
 async function main() {
   const [cmd, ...argv] = process.argv.slice(2);
   if (cmd === '__serve') {
@@ -382,6 +495,7 @@ async function main() {
     return serve(o);
   }
   if (!cmd || cmd === '-h' || cmd === '--help') return console.log(fs.readFileSync(__filename, 'utf8').split('/*')[1].split('*/')[0].trim());
+  if (cmd === 'status') return showStatus(argv);
   const id = cmd === 'open' || cmd === 'close' ? argv.shift() : cmd;
   if (!validId(id)) die('使用者代號只能用英文、數字、- 和 _，例如 U1');
   let args = cmd === 'close' ? ['close'] : argv;
@@ -392,8 +506,8 @@ async function main() {
     if (process.platform !== 'win32') process.env.TMPDIR = path.resolve(os.tmpdir());
     fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
     socketDirectory();
-    if (o['login-from'] && !await ask(o['login-from'], ['look']).catch(() => null)) die(`${o['login-from']} 沒有開著，沒辦法沿用它的登入`);
-    if (await ask(id, ['look']).then(() => true, () => false)) die(`${id} 已經開著。先 close ${id}，或換一個代號`);
+    if (o['login-from'] && !await ask(o['login-from'], ['__status']).catch(() => null)) die(`${o['login-from']} 沒有開著，沒辦法沿用它的登入`);
+    if (await ask(id, ['__status']).then(() => true, () => false)) die(`${id} 已經開著。先 close ${id}，或換一個代號`);
     if (process.platform !== 'win32') fs.rmSync(door(id), { force: true }); // 上次沒關好留下的
     const log = path.join(HOME, id + '.log');
     spawn(process.execPath, [__filename, '__serve', JSON.stringify({ ...o, patience: o.patience === Infinity ? 1e9 : o.patience })], { detached: true, stdio: ['ignore', fs.openSync(log, 'w'), fs.openSync(log, 'a')] }).unref();
@@ -407,7 +521,7 @@ async function main() {
   socketDirectory();
   if (!args.length) args = ['look'];
   const r = await ask(id, args).catch(() => die(`${id} 沒有開著。先用：node browse.js open ${id} 網址`));
-  for (let i = 0; cmd === 'close' && i < 40 && await ask(id, ['look']).then(() => true, () => false); i++) await sleep(200);
+  for (let i = 0; cmd === 'close' && i < 40 && await ask(id, ['__status']).then(() => true, () => false); i++) await sleep(200);
   r.error ? die(r.error) : console.log(r.text);
 }
 main();

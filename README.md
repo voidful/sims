@@ -117,7 +117,7 @@ git clone https://github.com/voidful/sims.git ~/.claude/skills/sims
 - **做不到的事由工具擋下。** 只用鍵盤的人真的點不了，用螢幕閱讀器的人真的拿不到截圖，不是叫 Claude 假裝。
 - **標準先鎖定再計分。** 和競品比的時候，跑完才改標準就會拒絕計分；沒做完的人算零分。
 - **輸贏要過檢定才說。** 人沒測完、人太少、或只看公開資料，它就不判勝負。
-- **同一批人可以重測**，也可以換一批沒看過的人。
+- **同一批人可以重測**，也可以換一批沒看過的人；[世界記憶腳本](scripts/world.py)會自動比對多輪重測結果（抓出「說修好其實沒有」與回退），並在寫報告前把關資料完整度、審查報告有沒有未驗證的過度宣稱，也能匯出離線互動檢視頁。
 - 語言、輸入法、姓名、日期、付款方式等[文化差異的檢查清單](references/culture.md)。
 
 ## 這不是真人測試
@@ -129,8 +129,8 @@ git clone https://github.com/voidful/sims.git ~/.claude/skills/sims
 ## 裡面有什麼
 
 - [SKILL.md](SKILL.md)：流程。說明以繁體中文寫成，報告會用你說的語言。
-- [references/](references/)：人物、競品、文化、檢查角度、報告格式，以及[研究依據和參考過的同類專案](references/sources.md)。
-- [scripts/](scripts/)：受限的瀏覽器、抽人、計分。單獨使用的方法見 [references/files.md](references/files.md)。
+- [references/](references/)：人物、競品、文化、檢查角度、多輪群體演化與訪談（[swarm.md](references/swarm.md)）、報告格式，以及[研究依據和參考過的同類專案](references/sources.md)。
+- [scripts/](scripts/)：受限的瀏覽器（含結構化 `events.jsonl` 與 `status`）、抽人、計分（含 `--sensitivity` 敏感度分析）、以及跨輪世界記憶、變數注入、訪談提示、報告審查與離線互動檢視（`world.py`）。單獨使用的方法見 [references/files.md](references/files.md)。
 - [evals/](evals/)：兩個測試案例，用 `claude plugin eval` 的格式寫成。
 
 ## 授權

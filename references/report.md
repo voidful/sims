@@ -71,5 +71,6 @@
 - 觀察到的和推論的分得開。推論的寫「推測」，並說要怎麼確認。
 - 等你決定的事有沒有散在各條發現裡？全部收到前面那一節。
 - 使用者說「都要滿意」而沒有做到時，第一行就說沒做到，以及差在哪。
+- 有建立 `sims/world.json` 時，出正式報告前先跑 `world.py barrier` 確認沒有漏測或未關的瀏覽器；寫完後跑 `world.py audit` 核對引用的角色編號、問題編號、截圖路徑與用語，再決定要不要加 `--strict`。多輪重測時先看 `world.py panorama` 和 `world.py trace`，不要靠記憶拼湊狀態。
 
-使用者要給別人看，或想要圖文並茂時，再做成網頁；預設一份 Markdown 加截圖就夠。
+使用者要給別人看，或想要圖文並茂與互動篩選時間線／關聯圖時，可用 `world.py export-html sims/world.json --report sims/report-日期.md -o sims/explorer.html` 匯出單檔離線網頁；預設一份 Markdown 加截圖就夠。

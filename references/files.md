@@ -11,18 +11,23 @@
 `browse.js` 要 Node 18 以上和 Chrome，其他要 Python 3，都不用裝套件。
 
 ```bash
-node scripts/browse.js open U1 http://localhost:3000 --only keyboard   # 開一個只能用鍵盤的瀏覽器
+node scripts/browse.js open U1 http://localhost:3000 --only keyboard --round 1 --channel web  # 開受限瀏覽器並寫入 events.jsonl
 node scripts/browse.js U1 key Tab key Enter
+node scripts/browse.js status                                                                 # 查看還開著的瀏覽器與步數
 node scripts/browse.js close U1
 
-python3 scripts/make_panel.py assets/panel.example.json -o panel.json --deep 12   # 抽到搭配齊全為止，標出 12 位適合深訪的
-python3 scripts/howmany.py compare                                                # 比輸贏要幾位
-python3 scripts/score.py freeze assets/rubric.default.json panel.json             # 鎖定標準和名單
-python3 scripts/score.py run assets/rubric.default.json panel.json results.jsonl --ours 新版
-python3 -m unittest discover -s tests                                             # 測試；沒有 Chrome 會跳過瀏覽器那組
+python3 scripts/make_panel.py assets/panel.example.json -o panel.json --deep 12 --cards personas.md  # 抽人並輸出人物卡草稿
+python3 scripts/howmany.py compare                                                                    # 比輸贏要幾位
+python3 scripts/score.py freeze assets/rubric.default.json panel.json                                 # 鎖定標準和名單
+python3 scripts/score.py run assets/rubric.default.json panel.json results.jsonl --ours 新版 --sensitivity
+python3 scripts/world.py init sims/world.json --product 新版                                           # 建本地時序世界記憶
+python3 scripts/world.py ingest sims/world.json --panel panel.json --events sims/shots --findings findings.jsonl --round 1 --status completed
+python3 scripts/world.py panorama sims/world.json                                                     # 現行／假修復／歷史全景
+python3 scripts/world.py audit sims/world.json sims/report-2026-12-27.md                              # 防捏造與證據接地稽核
+python3 -m unittest discover -s tests                                                                 # 測試；沒有 Chrome 會跳過瀏覽器那組
 ```
 
-加 `--help` 看全部選項。
+加 `--help` 看全部選項。`world.py` 的完整流程見 [references/swarm.md](swarm.md)。
 
 ## `sims/` 裡有什麼
 
@@ -30,12 +35,15 @@ python3 -m unittest discover -s tests                                           
 | --- | --- | --- |
 | `report-日期.md` | 每次 | 報告。同一天第二份加 `-2` |
 | `personas.md` | 每次 | 人物，下次沿用 |
-| `shots/日期/` | 每次 | 報告用到的截圖 |
+| `shots/日期/` | 每次 | 報告用到的截圖，以及 `browse.js` 寫出的 `actions.log` 與結構化 `events.jsonl` |
 | `scripts/` | 每次 | 重現問題的腳本，改版後直接重跑。可以用 `browse.js` 的指令串成一支 shell 檔；用 `tapon 確認訂位` 而不是座標，版面改了也還能跑 |
 | `findings.jsonl` | 標準以上 | 每人找到哪些問題，用來判斷還要不要加人 |
+| `world.json` | 標準以上、多輪重測 | 本地時序世界記憶：實體、關聯、操作事件、注入變數、跨輪問題演化與事後訪談 |
+| `interviews.jsonl` | 有事後追問時 | 模擬角色依自身操作紀錄回答的事後訪談／批量問卷（證據標記 `interview`） |
 | `panel.config.json`、`panel.json` | 完整、比輸贏 | 抽人的設定和名單 |
 | `rubric.json`、`rubric.json.lock` | 完整、比輸贏 | 評分標準和鎖定紀錄 |
 | `results.jsonl` | 完整、比輸贏 | 每人每款產品一筆結果 |
+| `explorer.html` | 需要互動檢視時 | `world.py export-html` 匯出的單檔離線互動探索器 |
 
 瀏覽器設定檔、下載檔、錄影這些大檔放系統暫存區，不放這裡。不要替使用者 commit；要不要進版本控制由他決定。
 
@@ -58,6 +66,7 @@ python3 -m unittest discover -s tests                                           
 | `exclude` | 不可能的組合。同一條裡的條件同時成立才排除 |
 | `needs` | `需求: 權重`，權重用評論裡被提到的次數；沒有評論就自己估，並寫明是假設 |
 | `needs_per_person` | 每人在意幾項，第一項是他最在意的 |
+| `actors` | 可選。機構或利害關係人角色陣列（如店家、客服、收件者）：`[{"id": "ORG-01", "kind": "organization", "name": "...", "role": "...", "summary": "..."}]` |
 
 軸或選項的名字打錯，腳本會停下來告訴你。
 

@@ -62,3 +62,4 @@
 | suprenvb/tasmanian-devil | 有假設地弄壞它；重現才算數；依使用者損失排序 |
 | travisseh/synthetic-user-feedback | 有疑問時真的去查競品與評論 |
 | takechanman1228/claude-persona | 每位獨立呼叫，彼此看不到 |
+| 666ghj/MiroFish | 長文本全域等距抽樣、個人與機構角色區分、結構化動作事件流、時序世界記憶（現行 vs 歷史）、動態變數注入、事後帶記憶追問與批量問卷、報告前完整性屏障、多工具檢索與防捏造工具輸出清理 |

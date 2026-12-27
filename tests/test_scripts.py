@@ -123,6 +123,26 @@ class Panel(unittest.TestCase):
         self.assertIn("同一個檔案", call("make_panel.py", config, "-o", config, "--force").stderr)
         self.assertEqual(call("make_panel.py", config, "-o", self.dir / "new" / "p.json").returncode, 0)
 
+    def test_actors_validation_and_cards_export_keep_default_panels_unchanged(self):
+        base = self.make(self.small, "--size", "4")
+        self.assertNotIn("actors", base)
+        with_actors = {
+            **self.small,
+            "product": "露營站",
+            "actors": [{"id": "ORG-01", "kind": "organization", "name": "營區客服", "role": "退款處理", "summary": "處理申訴"}],
+        }
+        cards_path = self.dir / "personas.md"
+        panel = self.make(with_actors, "--size", "4", "--deep", "2", "--cards", cards_path)
+        self.assertEqual(panel["actors"][0]["id"], "ORG-01")
+        md = cards_path.read_text(encoding="utf-8")
+        self.assertIn("露營站 · 人物卡草稿", md)
+        self.assertIn("ORG-01", md)
+        self.assertIn("營區客服", md)
+        self.assertEqual(md.count("根據：假設"), 2)
+        self.refused({**self.small, "actors": "bad"}, "陣列")
+        self.refused({**self.small, "actors": [{"id": "A"}, {"id": "A"}]}, "重複")
+        self.refused({**self.small, "actors": [{"id": "A", "kind": "robot"}]}, "person 或 organization")
+
 
 class Score(unittest.TestCase):
     def setUp(self):
@@ -311,6 +331,46 @@ class Score(unittest.TestCase):
         mine.write_text("我手寫的", encoding="utf-8")
         self.assertIn("已經存在", self.run_score(self.rows("我們"), "-o", mine).stderr)
         self.assertEqual(mine.read_text(encoding="utf-8"), "我手寫的")
+
+    def test_sensitivity_checks_detect_flips_and_respect_evidence_and_goals(self):
+        # Multi-goal panel: goal g1 (10 people) we beat rival on needs only (both finish);
+        # goal g2 (10 people) both identical -> dropping g1 flips from significant win to ties!
+        # Also completion-only flips to ties because both finish all 20!
+        people = [
+            {"id": f"U{i:03d}", "goal": "g1" if i <= 10 else "g2", "needs": ["不閃退", "能搜尋"]}
+            for i in range(1, 21)
+        ]
+        self.panel = self.dir / "multi_goal.json"
+        self.panel.write_text(json.dumps({
+            "seed": 1,
+            "goals": [{"id": "g1", "say": "G1", "budget": 3}, {"id": "g2", "say": "G2", "budget": 3}],
+            "people": people,
+        }), encoding="utf-8")
+        self.assertEqual(self.freeze().returncode, 0)
+
+        ours = self.rows("我們", 20, need=1)
+        rival = self.rows("對手", 10, need=0) + self.rows("對手", 20, need=1)[10:]
+        pub = self.rows("公開競品", 20, need=0, evidence="public")
+
+        zh = self.run_score(ours + rival + pub, "--sensitivity")
+        self.assertEqual(zh.returncode, 0, zh.stderr)
+        self.assertIn("事後敏感度重算", zh.stdout)
+        self.assertIn("只看有沒有做完", zh.stdout)
+        self.assertIn("平手範圍加倍", zh.stdout)
+        self.assertIn("拿掉任務 `g1`", zh.stdout)
+        self.assertIn("拿掉任務 `g2`", zh.stdout)
+        # Completion-only and dropping g1 both flip!
+        self.assertIn("**翻盤**", zh.stdout)
+        # Public rival is never marked as flip/hold
+        pub_lines = [ln for ln in zh.stdout.splitlines() if ln.startswith("| 公開競品 | 只看有沒有做完")]
+        self.assertEqual(len(pub_lines), 1)
+        self.assertTrue(pub_lines[0].endswith("| — |"))
+
+        en = self.run_score(ours + rival, "--sensitivity", "--lang", "en")
+        self.assertEqual(en.returncode, 0, en.stderr)
+        self.assertIn("Post-hoc sensitivity checks", en.stdout)
+        self.assertIn("FLIPS", en.stdout)
+        self.assertIn("holds", en.stdout)
 
 
 class HowMany(unittest.TestCase):

@@ -61,6 +61,20 @@ def check(cfg, path):
     for name, w in cfg.get("needs", {}).items():
         if not number(w, f"需求「{name}」的權重"):
             die(f"需求「{name}」的權重是 0，永遠抽不到；不需要就刪掉")
+    if "actors" in cfg:
+        if not isinstance(cfg["actors"], list):
+            die(f"{path} 的 actors 要寫成陣列")
+        seen_actors = set()
+        for actor in cfg["actors"]:
+            if not isinstance(actor, dict) or not isinstance(actor.get("id"), str) or not actor["id"].strip():
+                die(f"{path} 的每個 actor 都要有非空白的 id")
+            aid = actor["id"].strip()
+            if aid in seen_actors:
+                die(f"{path} 的 actor id 重複：{aid}")
+            seen_actors.add(aid)
+            kind = actor.get("kind", "organization")
+            if kind not in ("person", "organization"):
+                die(f"{path} 的 actor {aid} 的 kind 必須是 person 或 organization")
 
 
 def build_rules(cfg):
@@ -244,6 +258,44 @@ def pick_deep(people, axes, n):
     return [p["id"] for p in chosen]
 
 
+def render_cards(payload, axes):
+    """將名單轉成可直接微調的人物卡草稿（若標了 --deep 則只輸出深訪名單，並包含機構／利害關係人角色）。"""
+    goals = {g["id"]: g for g in payload["goals"]}
+    deep_ids = payload.get("deep") or []
+    by_id = {p["id"]: p for p in payload["people"]}
+    chosen = [by_id[i] for i in deep_ids if i in by_id] if deep_ids else payload["people"]
+    lines = [
+        f"# {payload.get('product') or '產品'} · 人物卡草稿",
+        "",
+        f"由 `make_panel.py` 產生（seed {payload['seed']}、lap {payload['lap']}，共 {len(payload['people'])} 人"
+        + (f"，以下為差異最大的 {len(chosen)} 位深訪名單" if deep_ids else "") + "）。"
+        "尚未補上真人評論或客服紀錄的部分，預設標記為「假設」。",
+        "",
+    ]
+    for p in chosen:
+        g = goals.get(p["goal"], {})
+        traits = "；".join(f"{a}={p[a]}" for a in axes if a in p)
+        lines += [
+            f"### {p['id']} · {p['goal']}",
+            f"- 條件與設備：{traits}",
+            f"- 要做的事（用他的話）：「{g.get('say', p['goal'])}」",
+            f"- 最在意的事：{'、'.join(p.get('needs') or []) or '（待補）'}",
+            "- 不知道的事：（待補：寫明他不具備的背景知識）",
+            "- 根據：假設（有真人評論、客服信或訪談原句時請補上來源與日期）",
+            "",
+        ]
+    if payload.get("actors"):
+        lines += ["## 機構與利害關係人角色", ""]
+        for actor in payload["actors"]:
+            lines += [
+                f"### {actor['id']} · {actor.get('name', actor['id'])}（{actor.get('kind', 'organization')}）",
+                f"- 角色：{actor.get('role') or '（待補）'}",
+                f"- 說明：{actor.get('summary') or '（待補）'}",
+                "",
+            ]
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("config", help="設定檔 / panel config (JSON)")
@@ -252,6 +304,7 @@ def main():
     ap.add_argument("--seed", type=int, help="換號碼就換一批人 / change it to draw different people")
     ap.add_argument("--lap", type=int, default=0, help="第幾輪重測：同一批人換設備 / retest lap: same people, other devices")
     ap.add_argument("--deep", type=int, default=0, help="標出幾位差異最大的人做深訪 / how many most-different people to interview in depth")
+    ap.add_argument("--cards", help="同時輸出人物卡草稿 Markdown（例如 sims/personas.md）/ also export starter persona cards")
     ap.add_argument("--force", action="store_true", help="允許覆蓋已存在的輸出檔 / overwrite the output file")
     a = ap.parse_args()
     cfg = load(a.config)
@@ -266,14 +319,21 @@ def main():
     auto, n, people = n is None, len(people), dress(people, cfg, seed)
     moved = lap(people, cfg, a.lap) if a.lap else 0
     deep = pick_deep(people, axes, a.deep)
-    save(a.out, json.dumps({"product": cfg.get("product", ""), "seed": seed, "lap": a.lap, "goals": cfg["goals"],
-                            "deep": deep, "people": people}, ensure_ascii=False, indent=1), [a.config], a.force)
+    payload = {"product": cfg.get("product", ""), "seed": seed, "lap": a.lap, "goals": cfg["goals"],
+               "deep": deep, "people": people}
+    if "actors" in cfg:
+        payload["actors"] = cfg["actors"]
+    save(a.out, json.dumps(payload, ensure_ascii=False, indent=1), [a.config], a.force)
+    if a.cards:
+        save(a.cards, render_cards(payload, axes), [a.config, a.out], a.force)
 
     cols = axes + ["goal"]
     names = {**{x: cfg["axes"][x] for x in axes}, "goal": {g["id"]: 1 for g in cfg["goals"]}}
     possible = sum(len(names[x]) * len(names[y]) for x, y in itertools.combinations(cols, 2))
     seen = len(pairs_seen(people, cols))
     print(f"{n} 人，seed {seed}" + (f"，第 {a.lap} 輪換了 {moved} 人的設備" if a.lap else "") + f" → {a.out}")
+    if a.cards:
+        print(f"人物卡草稿 → {a.cards}")
     if possible:
         rest = "其餘是規則排除的，所以再加人也不會有新搭配" if auto else "其餘是人數不夠或被排除的"
         print(f"任兩個條件的搭配（例如 iPhone SE × 很暗）出現了 {seen}/{possible} 種（{seen / possible:.0%}）" + (f"；{rest}" if seen < possible else ""))

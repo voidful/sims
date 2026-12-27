@@ -125,7 +125,7 @@ If you only want the obvious bugs, just ask. `sims` is worth the extra when thes
 - **Limits are enforced by the tool.** The keyboard-only user really can't click, and the screen-reader user really gets no screenshots.
 - **Scoring rules are locked before the run.** Change them afterwards and the script refuses to score. Unfinished users count as zero.
 - **No winner without a test.** If people are missing, too few, or judged from public information only, it won't name one.
-- **The same people can retest**, or a fresh group that has never seen the product.
+- **The same people can retest**, or a fresh group that has never seen the product. The [world-memory script](scripts/world.py) tracks multi-round evolution (flagging false fixes and regressions), gates reports on completeness, audits reports for ungrounded claims, and exports a standalone offline HTML explorer.
 - A [checklist of cultural differences](references/culture.md): language, input methods, names, dates, payment.
 
 ## This is not testing with real people
@@ -137,8 +137,8 @@ The head-to-head flow has been run once on a real site and its competitor (30 pe
 ## What's inside
 
 - [SKILL.md](SKILL.md): the workflow. The instructions are in Traditional Chinese; Claude answers in your language.
-- [references/](references/) (Chinese): personas, competitors, culture, review angles, report format, and [research and similar projects](references/sources.md).
-- [scripts/](scripts/): the browser that enforces each user's limits, the scripts that pick the users and work out how many you need, and the scoring. `--help` on each explains its options in English.
+- [references/](references/) (Chinese): personas, competitors, culture, review angles, multi-round swarm evolution & follow-up interviews ([swarm.md](references/swarm.md)), report format, and [research and similar projects](references/sources.md).
+- [scripts/](scripts/): the browser that enforces each user's limits (with structured `events.jsonl` telemetry and `status`), persona sampling, scoring (with `--sensitivity` robustness checks), and `world.py` for cross-round temporal memory, variable injection, grounded follow-up interviews, pre-report barrier/audit checks, and offline HTML export. `--help` on each explains its options in English.
 - [evals/](evals/): two test cases in the `claude plugin eval` format.
 
 ## License

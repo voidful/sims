@@ -257,12 +257,15 @@ def run(a):
         header = ("| Compared with | Wins | Losses | Ties | Win rate excluding ties | 95% interval | p | Verdict |" if en
                   else "| 對手 | 勝 | 負 | 平 | 勝率（不計平手） | 95% 區間 | p 值 | 判定 |")
         out += ["", header, "| --- | ---: | ---: | ---: | ---: | --- | ---: | --- |"]
+        base_verdicts = {}
         for c in rows:
             win, lose, p = c["win"], c["lose"], ps.get(c["name"], 1.0)
             ready = not c["why"] and c["both"] == c["size"]
             low, high = interval(win, lose)
+            v = verdict(c, p, len(tested), en)
+            base_verdicts[c["name"]] = v
             out.append(f"| {c['name']} | {win} | {lose} | {c['both'] - win - lose} | {f'{win / (win + lose):.0%}' if win + lose else '—'} | "
-                       f"{f'{low:.0%}–{high:.0%}' if ready and win + lose else '—'} | {('<0.001' if p < 0.001 else f'{p:.3f}') if ready else '—'} | {verdict(c, p, len(tested), en)} |")
+                       f"{f'{low:.0%}–{high:.0%}' if ready and win + lose else '—'} | {('<0.001' if p < 0.001 else f'{p:.3f}') if ready else '—'} | {v} |")
         if tested and en:
             adjustment = f" Holm correction covers {len(tested)} comparisons." if len(tested) > 1 else ""
             out += ["", "Each p value comes from a two-sided exact paired sign test with a 0.05 threshold."
@@ -275,6 +278,8 @@ def run(a):
             if len(lock["panels"]) > 1:
                 out += ["", f"這把標準鎖過 {len(lock['panels'])} 份名單。每一份的結果都要列出來，只挑顯著的那份會騙人。"]
         out += [""] + [c["said"] for c in rows]
+        if a.sensitivity:
+            out += sensitivity_section(table, ours, names[1:], r, people, panel["goals"], base_verdicts, en)
 
     unmet, flags, stuck = collections.Counter(), collections.Counter(), []
     for k, (_, level, got, row) in table[ours].items():
@@ -305,6 +310,63 @@ def run(a):
         save(a.out, text + "\n", [a.rubric, a.panel, a.results, a.rubric + ".lock"], a.force)
 
 
+def sensitivity_section(table, ours, rivals, r, people, goals, base_verdicts, en=False):
+    """事後敏感度重算（只看完成率、平手門檻加倍、逐一移除任務），檢查原本結論是否翻盤。"""
+    lines = [
+        "",
+        "**Post-hoc sensitivity checks** (recalculated after locking; does not replace the primary verdict)" if en
+        else "**事後敏感度重算**（鎖定後另行檢驗，不取代主判定）",
+        "",
+        "| Compared with | Assumption | Wins | Losses | Ties | p | Recomputed verdict | Change |" if en
+        else "| 對手 | 改換假設 | 勝 | 負 | 平 | p 值 | 重算判定 | 是否翻盤 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
+    ]
+    goal_ids = [g["id"] for g in goals if any(p["goal"] == g["id"] for p in people.values())]
+    wider_r = dict(r, tie=r["tie"] * 2)
+    scenarios = [
+        ("Completion only" if en else "只看有沒有做完", None, r, True),
+        (f"2x tie band ({wider_r['tie']:g})" if en else f"平手範圍加倍（{wider_r['tie']:g} 分）", None, wider_r, False),
+    ]
+    if len(goal_ids) > 1:
+        for gid in goal_ids:
+            scenarios.append((f"Drop goal `{gid}`" if en else f"拿掉任務 `{gid}`", gid, r, False))
+
+    for label, drop_goal, alt_r, done_only in scenarios:
+        kept = {pid for pid, p in people.items() if p["goal"] != drop_goal} if drop_goal else set(people)
+        sub_ours = {k: v for k, v in table[ours].items() if k in kept}
+        comps = []
+        for rival in rivals:
+            sub_theirs = {k: v for k, v in table[rival].items() if k in kept}
+            c = compare(sub_ours, sub_theirs, rival, alt_r, len(kept), en)
+            if done_only:
+                both = [k for k in sub_ours if k in sub_theirs]
+                c["win"] = sum(sub_ours[k][3]["done"] and not sub_theirs[k][3]["done"] for k in both)
+                c["lose"] = sum(sub_theirs[k][3]["done"] and not sub_ours[k][3]["done"] for k in both)
+            comps.append(c)
+        tested = [c for c in comps if not c["why"]]
+        fixed = holm([sign_p(c["win"], c["lose"]) if c["both"] == c["size"] else 1.0 for c in tested])
+        ps = {c["name"]: p for c, p in zip(tested, fixed)}
+        for c in comps:
+            ready = not c["why"] and c["both"] == c["size"]
+            p = ps.get(c["name"], 1.0)
+            v = verdict(c, p, max(1, len(tested)), en)
+            base = base_verdicts.get(c["name"], "")
+            if not ready:
+                tag = "—"
+            else:
+                def _polarity(text):
+                    if text.startswith(("Significantly higher", "顯著勝出")):
+                        return "sig_win"
+                    if text.startswith(("Significantly lower", "顯著落後")):
+                        return "sig_lose"
+                    return "non_sig"
+                flipped = _polarity(base) != _polarity(v)
+                tag = ("FLIPS" if flipped else "holds") if en else ("**翻盤**" if flipped else "維持")
+            p_str = ("<0.001" if p < 0.001 else f"{p:.3f}") if ready else "—"
+            lines.append(f"| {c['name']} | {label} | {c['win']} | {c['lose']} | {c['both'] - c['win'] - c['lose']} | {p_str} | {v} | {tag} |")
+    return lines
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -317,6 +379,7 @@ def main():
     s.add_argument("results", help="測試結果，一行一筆 / results, one JSON object per line")
     s.add_argument("--lang", choices=("zh", "en"), default="zh", help="報告語言 / report language (default zh)")
     s.add_argument("--ours", required=True, help="結果檔裡我們的產品名稱 / our product name in the results")
+    s.add_argument("--sensitivity", action="store_true", help="附上事後敏感度重算（只看完成率、平手加倍、逐一拿掉任務）/ add post-hoc sensitivity checks")
     s.add_argument("-o", "--out", help="另存成 Markdown 檔 / also save the report")
     s.add_argument("--force", action="store_true", help="允許覆蓋已存在的輸出檔 / overwrite the output file")
     a = ap.parse_args()

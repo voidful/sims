@@ -239,6 +239,46 @@ class Browse(unittest.TestCase):
     def test_wrong_options_are_explained(self):
         for args, expect in [(["x", "--device", "watch"], "phone-small"), (["x", "--fast"], "--fast"), (["x", "--allow-submit", "https://a.b/c"], "只寫網域"), ([], "網址")]:
             self.assertRegex(cli("open", self.id, *args).stderr, re.escape(expect))
+        self.assertIn("不認識", cli("status", "--unknown").stderr)
+        self.assertIn("只能用", cli("status", "../evil").stderr)
+
+    def test_structured_events_jsonl_and_status_command(self):
+        import json
+        port, _ = self.serve()
+        self.open(f"http://0.0.0.0:{port}/", "--round", "2", "--channel", "staging-web", "--patience", "2")
+        # status checks live session without incrementing steps or writing extra screenshots
+        before_pngs = len(list(pathlib.Path(self.dir).glob("*.png")))
+        st_all = cli("status")
+        self.assertEqual(st_all.returncode, 0, st_all.stderr)
+        self.assertIn(self.id, st_all.stdout)
+        self.assertIn("staging-web", st_all.stdout)
+        st_one = cli("status", self.id, "--json")
+        self.assertEqual(st_one.returncode, 0, st_one.stderr)
+        info = json.loads(st_one.stdout)
+        self.assertEqual(info["id"], self.id)
+        self.assertEqual(info["round"], 2)
+        self.assertEqual(info["channel"], "staging-web")
+        self.assertEqual(info["steps"], 1)  # open performs the initial look (step 1)
+        st_again = json.loads(cli("status", self.id, "--json").stdout)
+        self.assertEqual(st_again["steps"], info["steps"])
+        self.assertEqual(len(list(pathlib.Path(self.dir).glob("*.png"))), before_pngs)
+
+        # Trigger blocked submit and patience exhaustion
+        self.do("tap", 50, 40)
+        self.do("key", "Tab", "key", "Tab")
+        self.assertIn("已關閉", cli("close", self.id).stdout)
+
+        events_path = pathlib.Path(self.dir) / "events.jsonl"
+        self.assertTrue(events_path.exists())
+        rows = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        types = [r["event_type"] for r in rows]
+        self.assertEqual(types[0], "session_start")
+        self.assertEqual(types[-1], "session_end")
+        self.assertTrue(all(r["round"] == 2 and r["channel"] == "staging-web" and r["person"] == self.id for r in rows))
+        actions = [r for r in rows if r["event_type"] == "action"]
+        self.assertTrue(any(r.get("blocked_submits") for r in actions))
+        self.assertTrue(any(r.get("patience_exhausted") for r in actions))
+        self.assertFalse(rows[-1]["crashed"])
 
 
 if __name__ == "__main__":
