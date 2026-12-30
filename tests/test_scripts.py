@@ -279,6 +279,29 @@ class Score(unittest.TestCase):
     def test_no_verdict_before_everyone_is_done(self):
         self.assertIn("| — | 還沒測完，先不判（19/20", self.verdict(self.rows("我們"), self.rows("對手", 19, need=0)))
 
+    def test_missing_pairs_block_even_descriptive_verdicts(self):
+        for kind in ("public", "scripted", "estimated"):
+            with self.subTest(kind=kind):
+                rows = self.rows("我們") + self.rows("other", 9, need=0, evidence=kind)
+                zh = self.run_score(rows, "--sensitivity").stdout
+                self.assertIn("還沒測完，先不判（9/20", zh)
+                self.assertNotIn("看起來較好", zh)
+                self.assertIn("other 還有 11 人沒測** U010、U011", zh)
+                en = self.run_score(rows, "--lang", "en", "--sensitivity").stdout
+                self.assertIn("Incomplete (9/20 pairs)", en)
+                self.assertNotIn("Higher (", en)
+                self.assertIn("| other | 9 | 0 | 0 | — | — | — | Incomplete", en)
+                self.assertNotIn("Higher need totals", en)
+                self.assertIn("other — untested cases (11)** U010, U011", en)
+
+    def test_scripted_panels_skip_unused_intervals(self):
+        self.write_panel(n=1200, seed=2)
+        self.rubric = self.dir / "large.json"
+        self.rubric.write_bytes((ROOT / "assets/rubric.default.json").read_bytes())
+        self.assertEqual(self.freeze().returncode, 0)
+        rows = self.rows("我們", 1200, evidence="scripted") + self.rows("other", 1200, evidence="scripted", need=0)
+        self.assertEqual(self.run_score(rows).returncode, 0)
+
     def test_only_real_use_is_tested_for_significance(self):
         self.assertIn("| — | 看起來較好（對手不是全部實際操作過，不做檢定） |", self.verdict(self.rows("我們"), self.rows("對手", need=0, evidence="public")))
         scripted = self.verdict(self.rows("我們", evidence="scripted"), self.rows("對手", need=0, evidence="scripted"))

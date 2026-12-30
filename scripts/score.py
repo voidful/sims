@@ -170,15 +170,15 @@ def verdict(c, p, rivals, en=False):
     """判定只有在人數照計畫測完、而且兩邊都真的操作過時才做檢定。"""
     win, lose, both = c["win"], c["lose"], c["both"]
     tie = both - win - lose
+    if both < c["size"]:
+        if en:
+            return f"Incomplete ({both}/{c['size']} pairs)"
+        return f"還沒測完，先不判（{both}/{c['size']} 人兩款都用過）"
     if c["why"]:
         if en:
             trend = "Higher" if win > lose else "Lower" if win < lose else "No clear difference"
             return f"{trend} ({c['why']}, no statistical test)"
         return f"{'看起來較好' if win > lose else '看起來較差' if win < lose else '看不出差別'}（{c['why']}，不做檢定）"
-    if both < c["size"]:
-        if en:
-            return f"Incomplete ({both}/{c['size']} pairs)"
-        return f"還沒測完，先不判（{both}/{c['size']} 人兩款都用過）"
     most = (f", with {tie}/{both} ties" if en else f"，但 {tie}/{both} 人沒差別") if tie > both / 2 else ""
     if p < ALPHA:
         if win < lose:
@@ -229,6 +229,12 @@ def run(a):
         msg = (f"**Provisional results. Untested cases ({len(missing)})** " if en
                else f"**還有 {len(missing)} 人沒測，以下都是暫時的結果：** ")
         out += ["", msg + (", " if en else "、").join(missing[:20]) + ("…" if len(missing) > 20 else "")]
+    for name in names[1:]:
+        untested = [pid for pid in people if pid not in table[name]]
+        if untested:
+            label = (f"**{name} — untested cases ({len(untested)})** " if en
+                     else f"**{name} 還有 {len(untested)} 人沒測** ")
+            out += ["", label + (", " if en else "、").join(untested[:20]) + ("…" if len(untested) > 20 else "")]
     if silent:
         out += ["", (f"Rows with unreported needs ({silent}). Missing values count as unmet." if en
                      else f"有 {silent} 筆沒有回報全部需求，沒回報的算沒做到。")]
@@ -261,11 +267,15 @@ def run(a):
         for c in rows:
             win, lose, p = c["win"], c["lose"], ps.get(c["name"], 1.0)
             ready = not c["why"] and c["both"] == c["size"]
-            low, high = interval(win, lose)
+            rate = f"{win / (win + lose):.0%}" if c["both"] == c["size"] and win + lose else "—"
+            ci = "—"
+            if ready and win + lose:
+                low, high = interval(win, lose)
+                ci = f"{low:.0%}–{high:.0%}"
             v = verdict(c, p, len(tested), en)
             base_verdicts[c["name"]] = v
-            out.append(f"| {c['name']} | {win} | {lose} | {c['both'] - win - lose} | {f'{win / (win + lose):.0%}' if win + lose else '—'} | "
-                       f"{f'{low:.0%}–{high:.0%}' if ready and win + lose else '—'} | {('<0.001' if p < 0.001 else f'{p:.3f}') if ready else '—'} | {v} |")
+            out.append(f"| {c['name']} | {win} | {lose} | {c['both'] - win - lose} | {rate} | "
+                       f"{ci} | {('<0.001' if p < 0.001 else f'{p:.3f}') if ready else '—'} | {v} |")
         if tested and en:
             adjustment = f" Holm correction covers {len(tested)} comparisons." if len(tested) > 1 else ""
             out += ["", "Each p value comes from a two-sided exact paired sign test with a 0.05 threshold."
@@ -277,7 +287,7 @@ def run(a):
                     "。顯著只代表這批模擬使用者：同一個模型扮的人比真人像彼此，不能推論到真正的使用者。"]
             if len(lock["panels"]) > 1:
                 out += ["", f"這把標準鎖過 {len(lock['panels'])} 份名單。每一份的結果都要列出來，只挑顯著的那份會騙人。"]
-        out += [""] + [c["said"] for c in rows]
+        out += [""] + [c["said"] for c in rows if c["both"] == c["size"]]
         if a.sensitivity:
             out += sensitivity_section(table, ours, names[1:], r, people, panel["goals"], base_verdicts, en)
 
